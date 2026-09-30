@@ -51,12 +51,12 @@ pub struct StageProgress {
 }
 
 impl StageProgress {
-    pub fn success(self, message: impl Into<String>) {
+    pub fn finish_with_message(&self, message: impl Into<String>) {
         self.progress.finish_with_message(format!("✓ {}", message.into()));
     }
 
-    pub fn failure(self, message: impl Into<String>) {
-        self.progress.finish_with_message(format!("✗ {}", message.into()));
+    pub fn finish_and_clear(&self) {
+        self.progress.finish_and_clear();
     }
 }
 
