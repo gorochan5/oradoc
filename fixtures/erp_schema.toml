@@ -1,0 +1,486 @@
+# ORADOC Enterprise ERP Mock Schema Offline Fixture
+# Source: ERP_PROD_SIMULATION
+# Owner: ERP
+
+[metadata]
+owner = "ERP"
+source = "ERP_PROD_SIMULATION"
+timestamp = "2026-09-30T14:14:50Z"
+version = "1.0.0"
+
+# --- Tables ---
+
+[tables."ERP.F_KARDEX"]
+key = "ERP.F_KARDEX"
+comment = "Tabela de fatos de movimentacao de estoque fisico e financeiro (Kardex analitico)."
+tablespace_name = "ERP_DATA"
+is_view = false
+dependencies = []
+indexes = []
+referenced_by = []
+triggers = []
+ddl = '''
+CREATE TABLE "ERP"."F_KARDEX" (
+    "ID_KARDEX" NUMBER(19,0) NOT NULL,
+    "CODPROD" VARCHAR2(50) NOT NULL,
+    "DT_MOVIMENTO" DATE DEFAULT SYSDATE NOT NULL,
+    "TIPO_MOV" VARCHAR2(1) NOT NULL,
+    "QTD" NUMBER(14,4) NOT NULL,
+    "VALOR_UNIT" NUMBER(14,4) NOT NULL,
+    "VALOR_TOTAL" NUMBER(18,2) NOT NULL,
+    "NUM_DOC" VARCHAR2(30),
+    "CODUSUARIO" VARCHAR2(30) NOT NULL,
+    CONSTRAINT "PK_F_KARDEX" PRIMARY KEY ("ID_KARDEX"),
+    CONSTRAINT "FK_KARDEX_PROD" FOREIGN KEY ("CODPROD") REFERENCES "ERP"."F_PRODS" ("CODPROD"),
+    CONSTRAINT "CK_KARDEX_TIPO" CHECK (TIPO_MOV IN ('E', 'S')),
+    CONSTRAINT "CK_KARDEX_QTD" CHECK (QTD > 0)
+) TABLESPACE "ERP_DATA";'''
+
+[[tables."ERP.F_KARDEX".columns]]
+name = "ID_KARDEX"
+data_type = "NUMBER(19,0)"
+nullable = false
+position = 1
+comment = "Chave primaria sequencial da movimentacao de estoque"
+
+[[tables."ERP.F_KARDEX".columns]]
+name = "CODPROD"
+data_type = "VARCHAR2(50)"
+nullable = false
+position = 2
+comment = "Codigo identificador do produto referenciado na tabela F_PRODS"
+
+[[tables."ERP.F_KARDEX".columns]]
+name = "DT_MOVIMENTO"
+data_type = "DATE"
+nullable = false
+position = 3
+data_default = "SYSDATE"
+comment = "Data e hora do lancamento da movimentacao no Kardex"
+
+[[tables."ERP.F_KARDEX".columns]]
+name = "TIPO_MOV"
+data_type = "VARCHAR2(1)"
+nullable = false
+position = 4
+comment = "Tipo de movimento: E (Entrada) ou S (Saida)"
+
+[[tables."ERP.F_KARDEX".columns]]
+name = "QTD"
+data_type = "NUMBER(14,4)"
+nullable = false
+position = 5
+comment = "Quantidade movimentada fisica do item"
+
+[[tables."ERP.F_KARDEX".columns]]
+name = "VALOR_UNIT"
+data_type = "NUMBER(14,4)"
+nullable = false
+position = 6
+comment = "Custo unitario de aquisicao ou venda"
+
+[[tables."ERP.F_KARDEX".columns]]
+name = "VALOR_TOTAL"
+data_type = "NUMBER(18,2)"
+nullable = false
+position = 7
+comment = "Valor financeiro total do lancamento"
+
+[[tables."ERP.F_KARDEX".columns]]
+name = "NUM_DOC"
+data_type = "VARCHAR2(30)"
+nullable = true
+position = 8
+comment = "Numero do documento fiscal ou pedido de origem"
+
+[[tables."ERP.F_KARDEX".columns]]
+name = "CODUSUARIO"
+data_type = "VARCHAR2(30)"
+nullable = false
+position = 9
+comment = "Identificador do operador responsavel pela transacao"
+
+[[tables."ERP.F_KARDEX".constraints]]
+name = "PK_F_KARDEX"
+constraint_type = "PRIMARY_KEY"
+columns = ["ID_KARDEX"]
+r_columns = []
+status = "ENABLED"
+validated = "VALIDATED"
+
+[[tables."ERP.F_KARDEX".constraints]]
+name = "FK_KARDEX_PROD"
+constraint_type = "FOREIGN_KEY"
+columns = ["CODPROD"]
+r_owner = "ERP"
+r_table_key = "ERP.F_PRODS"
+r_columns = ["CODPROD"]
+status = "ENABLED"
+validated = "VALIDATED"
+
+[[tables."ERP.F_KARDEX".constraints]]
+name = "CK_KARDEX_TIPO"
+constraint_type = "CHECK"
+columns = []
+search_condition = "TIPO_MOV IN ('E', 'S')"
+r_columns = []
+status = "ENABLED"
+validated = "VALIDATED"
+
+[[tables."ERP.F_KARDEX".constraints]]
+name = "CK_KARDEX_QTD"
+constraint_type = "CHECK"
+columns = []
+search_condition = "QTD > 0"
+r_columns = []
+status = "ENABLED"
+validated = "VALIDATED"
+
+
+[tables."ERP.F_PRODS"]
+key = "ERP.F_PRODS"
+comment = "Cadastro mestre de itens, insumos e produtos acabados do catalogo ERP."
+tablespace_name = "ERP_DATA"
+is_view = false
+dependencies = []
+indexes = []
+referenced_by = []
+triggers = []
+ddl = '''
+CREATE TABLE "ERP"."F_PRODS" (
+    "CODPROD" VARCHAR2(50) NOT NULL,
+    "DESCRICAO" VARCHAR2(200) NOT NULL,
+    "UNIDADE" VARCHAR2(6) DEFAULT 'UN' NOT NULL,
+    "PRECO_CUSTO" NUMBER(14,4) NOT NULL,
+    "PRECO_VENDA" NUMBER(14,4) NOT NULL,
+    "ESTOQUE_MINIMO" NUMBER(14,4) DEFAULT 0,
+    "ATIVO" VARCHAR2(1) DEFAULT 'S' NOT NULL,
+    CONSTRAINT "PK_F_PRODS" PRIMARY KEY ("CODPROD"),
+    CONSTRAINT "CK_PRODS_ATIVO" CHECK (ATIVO IN ('S', 'N'))
+) TABLESPACE "ERP_DATA";'''
+
+[[tables."ERP.F_PRODS".columns]]
+name = "CODPROD"
+data_type = "VARCHAR2(50)"
+nullable = false
+position = 1
+comment = "Codigo identificador unico SKU do produto"
+
+[[tables."ERP.F_PRODS".columns]]
+name = "DESCRICAO"
+data_type = "VARCHAR2(200)"
+nullable = false
+position = 2
+comment = "Descricao comercial e tecnica detalhada do item"
+
+[[tables."ERP.F_PRODS".columns]]
+name = "UNIDADE"
+data_type = "VARCHAR2(6)"
+nullable = false
+position = 3
+data_default = "'UN'"
+comment = "Unidade de medida padrao (UN, KG, CX, LT)"
+
+[[tables."ERP.F_PRODS".columns]]
+name = "PRECO_CUSTO"
+data_type = "NUMBER(14,4)"
+nullable = false
+position = 4
+comment = "Custo medio de reposicao do produto"
+
+[[tables."ERP.F_PRODS".columns]]
+name = "PRECO_VENDA"
+data_type = "NUMBER(14,4)"
+nullable = false
+position = 5
+comment = "Preco sugerido de venda no catalogo"
+
+[[tables."ERP.F_PRODS".columns]]
+name = "ESTOQUE_MINIMO"
+data_type = "NUMBER(14,4)"
+nullable = true
+position = 6
+data_default = "0"
+comment = "Nivel minimo de estoque para ressuprimento automatico"
+
+[[tables."ERP.F_PRODS".columns]]
+name = "ATIVO"
+data_type = "VARCHAR2(1)"
+nullable = false
+position = 7
+data_default = "'S'"
+comment = "Flag de ativacao do produto no ERP: S (Sim), N (Nao)"
+
+[[tables."ERP.F_PRODS".constraints]]
+name = "PK_F_PRODS"
+constraint_type = "PRIMARY_KEY"
+columns = ["CODPROD"]
+r_columns = []
+status = "ENABLED"
+validated = "VALIDATED"
+
+[[tables."ERP.F_PRODS".constraints]]
+name = "CK_PRODS_ATIVO"
+constraint_type = "CHECK"
+columns = []
+search_condition = "ATIVO IN ('S', 'N')"
+r_columns = []
+status = "ENABLED"
+validated = "VALIDATED"
+
+
+# --- Views ---
+
+[views."ERP.V_NX_KARDEX"]
+key = "ERP.V_NX_KARDEX"
+comment = "Visao analitica integrada dos lancamentos de Kardex com descricao de produtos."
+is_view = true
+constraints = []
+dependencies = ["ERP.F_KARDEX", "ERP.F_PRODS"]
+indexes = []
+referenced_by = []
+triggers = []
+ddl = '''
+CREATE OR REPLACE FORCE VIEW "ERP"."V_NX_KARDEX" AS
+SELECT
+    k.ID_KARDEX,
+    k.DT_MOVIMENTO,
+    k.CODPROD,
+    p.DESCRICAO AS DESCRICAO_PROD,
+    p.UNIDADE,
+    k.TIPO_MOV,
+    k.QTD,
+    k.VALOR_UNIT,
+    k.VALOR_TOTAL
+FROM "ERP"."F_KARDEX" k
+INNER JOIN "ERP"."F_PRODS" p ON k.CODPROD = p.CODPROD;'''
+
+[[views."ERP.V_NX_KARDEX".columns]]
+name = "ID_KARDEX"
+data_type = "NUMBER(19,0)"
+nullable = false
+position = 1
+
+[[views."ERP.V_NX_KARDEX".columns]]
+name = "DT_MOVIMENTO"
+data_type = "DATE"
+nullable = false
+position = 2
+
+[[views."ERP.V_NX_KARDEX".columns]]
+name = "CODPROD"
+data_type = "VARCHAR2(50)"
+nullable = false
+position = 3
+
+[[views."ERP.V_NX_KARDEX".columns]]
+name = "DESCRICAO_PROD"
+data_type = "VARCHAR2(200)"
+nullable = false
+position = 4
+
+[[views."ERP.V_NX_KARDEX".columns]]
+name = "UNIDADE"
+data_type = "VARCHAR2(6)"
+nullable = false
+position = 5
+
+[[views."ERP.V_NX_KARDEX".columns]]
+name = "TIPO_MOV"
+data_type = "VARCHAR2(1)"
+nullable = false
+position = 6
+
+[[views."ERP.V_NX_KARDEX".columns]]
+name = "QTD"
+data_type = "NUMBER(14,4)"
+nullable = false
+position = 7
+
+[[views."ERP.V_NX_KARDEX".columns]]
+name = "VALOR_UNIT"
+data_type = "NUMBER(14,4)"
+nullable = false
+position = 8
+
+[[views."ERP.V_NX_KARDEX".columns]]
+name = "VALOR_TOTAL"
+data_type = "NUMBER(18,2)"
+nullable = false
+position = 9
+
+
+# --- Packages ---
+
+[packages."ERP.PKG_FINANCEIRO"]
+key = "ERP.PKG_FINANCEIRO"
+comment = "Pacote de regras de negocio e valoracao de estoques e movimentacoes financeiras."
+status_spec = "VALID"
+status_body = "VALID"
+dependencies = ["ERP.F_KARDEX", "ERP.F_PRODS"]
+subprograms = ["CALCULA_VALOR_MEDIO", "ATUALIZA_SALDO_ESTOQUE"]
+spec_ddl = '''
+CREATE OR REPLACE PACKAGE "ERP"."PKG_FINANCEIRO" AS
+    FUNCTION CALCULA_VALOR_MEDIO(p_codprod IN VARCHAR2) RETURN NUMBER;
+    PROCEDURE ATUALIZA_SALDO_ESTOQUE(p_codprod IN VARCHAR2, p_qtd IN NUMBER);
+END PKG_FINANCEIRO;'''
+body_ddl = '''
+CREATE OR REPLACE PACKAGE BODY "ERP"."PKG_FINANCEIRO" AS
+    FUNCTION CALCULA_VALOR_MEDIO(p_codprod IN VARCHAR2) RETURN NUMBER IS
+        v_total NUMBER;
+        v_qtd   NUMBER;
+    BEGIN
+        SELECT NVL(SUM(VALOR_TOTAL), 0), NVL(SUM(QTD), 0)
+        INTO v_total, v_qtd
+        FROM "ERP"."F_KARDEX"
+        WHERE CODPROD = p_codprod AND TIPO_MOV = 'E';
+        IF v_qtd = 0 THEN
+            RETURN 0;
+        END IF;
+        RETURN ROUND(v_total / v_qtd, 4);
+    END CALCULA_VALOR_MEDIO;
+
+    PROCEDURE ATUALIZA_SALDO_ESTOQUE(p_codprod IN VARCHAR2, p_qtd IN NUMBER) IS
+    BEGIN
+        UPDATE "ERP"."F_PRODS"
+        SET PRECO_CUSTO = CALCULA_VALOR_MEDIO(p_codprod)
+        WHERE CODPROD = p_codprod;
+    END ATUALIZA_SALDO_ESTOQUE;
+END PKG_FINANCEIRO;'''
+
+
+# --- Triggers ---
+
+[triggers."ERP.TRG_KARDEX_AUDIT"]
+key = "ERP.TRG_KARDEX_AUDIT"
+base_object = "ERP.F_KARDEX"
+trigger_type = "BEFORE EACH ROW"
+triggering_event = "INSERT OR UPDATE"
+timing = "BEFORE"
+status = "ENABLED"
+dependencies = ["ERP.F_KARDEX"]
+comment = "Garante preenchimento de data de lancamento e calculo de valor total."
+ddl = '''
+CREATE OR REPLACE TRIGGER "ERP"."TRG_KARDEX_AUDIT"
+BEFORE INSERT OR UPDATE ON "ERP"."F_KARDEX"
+FOR EACH ROW
+BEGIN
+    IF :NEW.DT_MOVIMENTO IS NULL THEN
+        :NEW.DT_MOVIMENTO := SYSDATE;
+    END IF;
+    :NEW.VALOR_TOTAL := ROUND(:NEW.QTD * :NEW.VALOR_UNIT, 2);
+END TRG_KARDEX_AUDIT;'''
+
+
+# --- Synonyms ---
+
+[synonyms."ERP.SYN_PRODS"]
+key = "ERP.SYN_PRODS"
+target = "ERP.F_PRODS"
+is_public = false
+target_type = "TABLE"
+comment = "Sinonimo de conveniencia para consulta a catalogo de produtos."
+ddl = 'CREATE OR REPLACE SYNONYM "ERP"."SYN_PRODS" FOR "ERP"."F_PRODS";'
+
+
+# --- Routines ---
+
+[routines."ERP.FN_CALC_SALDO_ITEM"]
+key = "ERP.FN_CALC_SALDO_ITEM"
+routine_type = "FUNCTION"
+return_type = "NUMBER"
+comment = "Calcula o saldo fisico em estoque de um produto somando entradas e saidas."
+dependencies = ["ERP.F_KARDEX"]
+ddl = '''
+CREATE OR REPLACE FUNCTION "ERP"."FN_CALC_SALDO_ITEM"(P_CODPROD IN VARCHAR2) RETURN NUMBER IS
+    v_saldo NUMBER;
+BEGIN
+    SELECT NVL(SUM(CASE WHEN TIPO_MOV = 'E' THEN QTD ELSE -QTD END), 0)
+    INTO v_saldo
+    FROM "ERP"."F_KARDEX"
+    WHERE CODPROD = P_CODPROD;
+    RETURN v_saldo;
+END FN_CALC_SALDO_ITEM;'''
+
+[[routines."ERP.FN_CALC_SALDO_ITEM".parameters]]
+name = "P_CODPROD"
+position = 1
+data_type = "VARCHAR2"
+in_out = "IN"
+
+
+[routines."ERP.SP_FECHAMENTO_MENSAL"]
+key = "ERP.SP_FECHAMENTO_MENSAL"
+routine_type = "PROCEDURE"
+comment = "Procedimento de fechamento contavel mensal e atualizacao de precos medios."
+dependencies = ["ERP.F_KARDEX", "ERP.PKG_FINANCEIRO"]
+ddl = '''
+CREATE OR REPLACE PROCEDURE "ERP"."SP_FECHAMENTO_MENSAL"(P_MES_ANO IN VARCHAR2) IS
+BEGIN
+    NULL;
+END SP_FECHAMENTO_MENSAL;'''
+
+[[routines."ERP.SP_FECHAMENTO_MENSAL".parameters]]
+name = "P_MES_ANO"
+position = 1
+data_type = "VARCHAR2"
+in_out = "IN"
+
+
+# --- Indexes ---
+
+[indexes."ERP.PK_F_KARDEX"]
+key = "ERP.PK_F_KARDEX"
+table_key = "ERP.F_KARDEX"
+index_type = "NORMAL"
+is_unique = true
+ddl = 'CREATE UNIQUE INDEX "ERP"."PK_F_KARDEX" ON "ERP"."F_KARDEX" ("ID_KARDEX") TABLESPACE "ERP_DATA";'
+
+[[indexes."ERP.PK_F_KARDEX".columns]]
+name = "ID_KARDEX"
+position = 1
+descend = "ASC"
+
+
+[indexes."ERP.IDX_KARDEX_PROD_DT"]
+key = "ERP.IDX_KARDEX_PROD_DT"
+table_key = "ERP.F_KARDEX"
+index_type = "NORMAL"
+is_unique = false
+ddl = 'CREATE INDEX "ERP"."IDX_KARDEX_PROD_DT" ON "ERP"."F_KARDEX" ("CODPROD", "DT_MOVIMENTO" DESC) TABLESPACE "ERP_DATA";'
+
+[[indexes."ERP.IDX_KARDEX_PROD_DT".columns]]
+name = "CODPROD"
+position = 1
+descend = "ASC"
+
+[[indexes."ERP.IDX_KARDEX_PROD_DT".columns]]
+name = "DT_MOVIMENTO"
+position = 2
+descend = "DESC"
+
+
+[indexes."ERP.PK_F_PRODS"]
+key = "ERP.PK_F_PRODS"
+table_key = "ERP.F_PRODS"
+index_type = "NORMAL"
+is_unique = true
+ddl = 'CREATE UNIQUE INDEX "ERP"."PK_F_PRODS" ON "ERP"."F_PRODS" ("CODPROD") TABLESPACE "ERP_DATA";'
+
+[[indexes."ERP.PK_F_PRODS".columns]]
+name = "CODPROD"
+position = 1
+descend = "ASC"
+
+
+[indexes."ERP.IDX_PRODS_DESC"]
+key = "ERP.IDX_PRODS_DESC"
+table_key = "ERP.F_PRODS"
+index_type = "NORMAL"
+is_unique = false
+ddl = 'CREATE INDEX "ERP"."IDX_PRODS_DESC" ON "ERP"."F_PRODS" ("DESCRICAO") TABLESPACE "ERP_DATA";'
+
+[[indexes."ERP.IDX_PRODS_DESC".columns]]
+name = "DESCRICAO"
+position = 1
+descend = "ASC"

@@ -1,0 +1,3 @@
+2026-09-30T15:11:58.460425Z  INFO oradoc::orchestrator: Starting oradoc documentation extraction pipeline... config_path=oradoc.toml output_dir=schema
+2026-09-30T15:12:14.380822Z ERROR oradoc::orchestrator: Fatal Error (Stage 3): failed to initialize Oracle session pool: failed to create Oracle session pool: ORA-01109: database not open
+Help: https://docs.oracle.com/error-help/db/ora-01109/
