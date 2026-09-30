@@ -16,17 +16,17 @@
 
 #![forbid(unsafe_code)]
 
+use nu_ansi_term::Color;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use nu_ansi_term::Color;
 use tracing::field::{Field, Visit};
 use tracing_appender::non_blocking::WorkerGuard;
+use tracing_subscriber::EnvFilter;
 use tracing_subscriber::field::RecordFields;
-use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::FormatFields;
+use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
-use tracing_subscriber::EnvFilter;
 
 /// Keywords that identify sensitive field names requiring automatic value redaction.
 const SENSITIVE_KEYWORDS: &[&str] = &[
@@ -48,7 +48,9 @@ const SENSITIVE_KEYWORDS: &[&str] = &[
 #[must_use]
 pub fn is_sensitive_field(field_name: &str) -> bool {
     let lower = field_name.to_ascii_lowercase();
-    SENSITIVE_KEYWORDS.iter().any(|&kw| lower == kw || lower.contains(kw))
+    SENSITIVE_KEYWORDS
+        .iter()
+        .any(|&kw| lower == kw || lower.contains(kw))
 }
 
 /// Redacts sensitive information from arbitrary text strings, including Oracle connection
@@ -116,7 +118,9 @@ fn redact_oracle_ezconnect(input: &str) -> String {
     while let Some(at_idx) = remaining.find('@') {
         let before_at = &remaining[..at_idx];
         let token_start = before_at
-            .rfind(|c: char| c.is_whitespace() || c == '\"' || c == '\'' || c == ',' || c == ';' || c == '(')
+            .rfind(|c: char| {
+                c.is_whitespace() || c == '\"' || c == '\'' || c == ',' || c == ';' || c == '('
+            })
             .map(|i| i + 1)
             .unwrap_or(0);
 
@@ -129,7 +133,9 @@ fn redact_oracle_ezconnect(input: &str) -> String {
                 && !user.contains("://")
                 && !password.is_empty()
                 && password != "[REDACTED]"
-                && user.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$' || c == '#')
+                && user
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == '_' || c == '$' || c == '#')
             {
                 out.push_str(&remaining[..token_start]);
                 out.push_str(user);
@@ -342,33 +348,40 @@ impl<'writer> FormatFields<'writer> for RedactingFields {
                 if name == "message" {
                     self.message = Some(redact_sensitive_text(value));
                 } else if is_sensitive_field(name) {
-                    self.other_fields.push((name.to_string(), "[REDACTED]".to_string()));
+                    self.other_fields
+                        .push((name.to_string(), "[REDACTED]".to_string()));
                 } else {
-                    self.other_fields.push((name.to_string(), redact_sensitive_text(value)));
+                    self.other_fields
+                        .push((name.to_string(), redact_sensitive_text(value)));
                 }
             }
 
             fn record_i64(&mut self, field: &Field, value: i64) {
                 let name = field.name();
                 if is_sensitive_field(name) {
-                    self.other_fields.push((name.to_string(), "[REDACTED]".to_string()));
+                    self.other_fields
+                        .push((name.to_string(), "[REDACTED]".to_string()));
                 } else {
-                    self.other_fields.push((name.to_string(), value.to_string()));
+                    self.other_fields
+                        .push((name.to_string(), value.to_string()));
                 }
             }
 
             fn record_u64(&mut self, field: &Field, value: u64) {
                 let name = field.name();
                 if is_sensitive_field(name) {
-                    self.other_fields.push((name.to_string(), "[REDACTED]".to_string()));
+                    self.other_fields
+                        .push((name.to_string(), "[REDACTED]".to_string()));
                 } else {
-                    self.other_fields.push((name.to_string(), value.to_string()));
+                    self.other_fields
+                        .push((name.to_string(), value.to_string()));
                 }
             }
 
             fn record_bool(&mut self, field: &Field, value: bool) {
                 let name = field.name();
-                self.other_fields.push((name.to_string(), value.to_string()));
+                self.other_fields
+                    .push((name.to_string(), value.to_string()));
             }
 
             fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
@@ -381,10 +394,12 @@ impl<'writer> FormatFields<'writer> for RedactingFields {
                         .unwrap_or(&formatted);
                     self.message = Some(redact_sensitive_text(s));
                 } else if is_sensitive_field(name) {
-                    self.other_fields.push((name.to_string(), "[REDACTED]".to_string()));
+                    self.other_fields
+                        .push((name.to_string(), "[REDACTED]".to_string()));
                 } else {
                     let formatted = format!("{value:?}");
-                    self.other_fields.push((name.to_string(), redact_sensitive_text(&formatted)));
+                    self.other_fields
+                        .push((name.to_string(), redact_sensitive_text(&formatted)));
                 }
             }
         }
@@ -572,8 +587,8 @@ impl TelemetryGuard {
 /// File output strictly redacts passwords, tokens, and sensitive credentials
 /// according to SRS.md §18, §20 and FRD.md §15.
 pub fn init_telemetry(config: &TelemetryConfig) -> anyhow::Result<TelemetryGuard> {
-    let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new(&config.filter));
+    let env_filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&config.filter));
 
     let (file_writer, guard) = if config.enable_file {
         if !config.log_dir.exists() {
@@ -665,7 +680,8 @@ mod tests {
 
     #[test]
     fn test_redact_bearer_tokens() {
-        let input = "HTTP request headers: Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9";
+        let input =
+            "HTTP request headers: Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9";
         let redacted = redact_sensitive_text(input);
         assert_eq!(
             redacted,

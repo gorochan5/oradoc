@@ -17,7 +17,9 @@ impl ProgressPresenter {
 
     pub fn header(&self, version: &str) {
         let _ = self.multi_progress.println(format!("oradoc  {version}"));
-        let _ = self.multi_progress.println("─────────────────────────────────────────────");
+        let _ = self
+            .multi_progress
+            .println("─────────────────────────────────────────────");
     }
 
     pub fn stage(&self, message: impl Into<String>) -> StageProgress {
@@ -37,7 +39,7 @@ impl ProgressPresenter {
         let progress = self.multi_progress.add(ProgressBar::new(total));
         progress.set_style(
             ProgressStyle::with_template(
-                "{spinner:.cyan} Extracting DDL  {pos}/{len} ({percent}%) · {per_sec} · ETA {eta}",
+                "{spinner:.cyan} Extracting DDL  {pos}/{len} ({percent}%) · {per_sec} · ETA {eta} · {msg}",
             )
             .expect("static progress template is valid")
             .progress_chars("━━╸"),
@@ -52,7 +54,8 @@ pub struct StageProgress {
 
 impl StageProgress {
     pub fn finish_with_message(&self, message: impl Into<String>) {
-        self.progress.finish_with_message(format!("✓ {}", message.into()));
+        self.progress
+            .finish_with_message(format!("✓ {}", message.into()));
     }
 
     pub fn finish_and_clear(&self) {
@@ -66,23 +69,30 @@ pub struct DdlProgress {
 
 impl DdlProgress {
     pub fn update(&self, object: &DiscoveredObject) {
-        self.progress.set_message(format!("current: {}", format_object_label(object)));
+        self.progress
+            .set_message(format!("current: {}", format_object_label(object)));
         self.progress.inc(1);
     }
 
     pub fn finish(self, message: impl Into<String>) {
-        self.progress.finish_with_message(format!("✓ {}", message.into()));
+        self.progress
+            .finish_with_message(format!("✓ {}", message.into()));
     }
 }
 
 #[must_use]
 pub fn format_object_label(object: &DiscoveredObject) -> String {
-    format!("{}.{} {}", object.key.owner, object.object_type_name(), object.key.name)
+    format!(
+        "{}.{} {}",
+        object.key.owner,
+        object.object_type_name(),
+        object.key.name
+    )
 }
 
 #[must_use]
 pub fn format_progress_details(completed: u64, total: u64, rate: f64, eta_seconds: u64) -> String {
-    let percent = if total == 0 { 0 } else { completed.saturating_mul(100) / total };
+    let percent = completed.saturating_mul(100).checked_div(total).unwrap_or(0);
     let eta = if eta_seconds == 0 {
         "--".to_string()
     } else {
@@ -102,7 +112,7 @@ fn group_count(value: u64) -> String {
     if first != 0 {
         result.push_str(&digits[..first]);
     }
-    for (index, chunk) in digits[first..].as_bytes().chunks(3).enumerate() {
+    for (index, chunk) in digits.as_bytes()[first..].chunks(3).enumerate() {
         if first != 0 || index > 0 {
             result.push(',');
         }
@@ -114,7 +124,11 @@ fn group_count(value: u64) -> String {
 fn format_duration(seconds: u64) -> String {
     let minutes = seconds / 60;
     let seconds = seconds % 60;
-    if minutes == 0 { format!("{seconds}s") } else { format!("{minutes}m {seconds:02}s") }
+    if minutes == 0 {
+        format!("{seconds}s")
+    } else {
+        format!("{minutes}m {seconds:02}s")
+    }
 }
 
 trait ObjectLabel {
@@ -155,11 +169,17 @@ mod tests {
 
     #[test]
     fn formats_progress_details_with_rate_and_eta() {
-        assert_eq!(format_progress_details(3_906, 9_686, 20.5969, 280), "3,906 / 9,686 (40%) · 20.6 objects/s · ETA 4m 40s");
+        assert_eq!(
+            format_progress_details(3_906, 9_686, 20.5969, 280),
+            "3,906 / 9,686 (40%) · 20.6 objects/s · ETA 4m 40s"
+        );
     }
 
     #[test]
     fn formats_zero_total_without_invalid_percentage() {
-        assert_eq!(format_progress_details(0, 0, 0.0, 0), "0 / 0 (0%) · 0.0 objects/s · ETA --");
+        assert_eq!(
+            format_progress_details(0, 0, 0.0, 0),
+            "0 / 0 (0%) · 0.0 objects/s · ETA --"
+        );
     }
 }

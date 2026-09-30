@@ -51,7 +51,9 @@ use crate::telemetry;
 #[must_use]
 pub fn current_iso_timestamp() -> String {
     let now = SystemTime::now();
-    let duration = now.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    let duration = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
     let total_secs = duration.as_secs();
 
     let sec = (total_secs % 60) as u32;
@@ -233,11 +235,7 @@ fn handle_offline_demo(args: &CliArgs) -> ExitCode {
             summary.record_discovered(schema.total_objects());
             summary.tables = schema.tables.len();
             summary.views = schema.views.len();
-            summary.functions = schema
-                .routines
-                .values()
-                .filter(|r| r.is_function())
-                .count();
+            summary.functions = schema.routines.values().filter(|r| r.is_function()).count();
             summary.procedures = schema
                 .routines
                 .values()
@@ -374,21 +372,24 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
         Ok(s) => s,
         Err(err) => {
             disc_spinner.finish_and_clear();
-            tracing::error!("Fatal Error (Stage 4): failed to checkout session for discovery: {err}");
+            tracing::error!(
+                "Fatal Error (Stage 4): failed to checkout session for discovery: {err}"
+            );
             eprintln!("Fatal Error (Stage 4): failed to checkout session for discovery: {err}");
             return (summary, ExitCode::FatalInitFailure);
         }
     };
 
-    let discovered = match repository::discover_objects(&discovery_session, &owner, &config.extraction).await {
-        Ok(objs) => objs,
-        Err(err) => {
-            disc_spinner.finish_and_clear();
-            tracing::error!("Fatal Error (Stage 4): object discovery query failed: {err}");
-            eprintln!("Fatal Error (Stage 4): object discovery query failed: {err}");
-            return (summary, ExitCode::FatalInitFailure);
-        }
-    };
+    let discovered =
+        match repository::discover_objects(&discovery_session, &owner, &config.extraction).await {
+            Ok(objs) => objs,
+            Err(err) => {
+                disc_spinner.finish_and_clear();
+                tracing::error!("Fatal Error (Stage 4): object discovery query failed: {err}");
+                eprintln!("Fatal Error (Stage 4): object discovery query failed: {err}");
+                return (summary, ExitCode::FatalInitFailure);
+            }
+        };
     disc_spinner.finish_with_message(format!("Discovered {} objects", discovered.len()));
 
     // -------------------------------------------------------------------------
@@ -452,7 +453,8 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
         match repository::fetch_tables(&discovery_session, &owner, Some(&table_names)).await {
             Ok(mut tables) => {
                 if let Ok(cons) =
-                    repository::fetch_constraints(&discovery_session, &owner, Some(&table_names)).await
+                    repository::fetch_constraints(&discovery_session, &owner, Some(&table_names))
+                        .await
                 {
                     attach_constraints_to_tables(&mut tables, cons);
                 }
@@ -588,7 +590,9 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
     // 8g. Synonyms
     if config.extraction.get_synonyms && !synonym_names.is_empty() {
         let sp = presenter.stage("Fetching synonyms metadata...");
-        match repository::fetch_synonyms(&discovery_session, &owner, false, Some(&synonym_names)).await {
+        match repository::fetch_synonyms(&discovery_session, &owner, false, Some(&synonym_names))
+            .await
+        {
             Ok(syns) => {
                 schema_model.synonyms = syns;
                 sp.finish_with_message("Synonyms metadata fetched");
@@ -650,9 +654,11 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
                 match obj_type {
                     ObjectType::Package => {
                         let spec =
-                            repository::fetch_package_spec_ddl(&session, &key.owner, &key.name).await?;
+                            repository::fetch_package_spec_ddl(&session, &key.owner, &key.name)
+                                .await?;
                         let body =
-                            repository::fetch_package_body_ddl(&session, &key.owner, &key.name).await?;
+                            repository::fetch_package_body_ddl(&session, &key.owner, &key.name)
+                                .await?;
                         Ok(DdlResult::Package { spec, body })
                     }
                     _ => {
@@ -676,73 +682,75 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
                 ddl_pb.update(&job.object);
                 let key = &job.object.key;
                 match ddl_result {
-                    DdlResult::Single(ddl_opt) => {
-                        match job.object.object_type {
-                            ObjectType::Table => {
-                                if let Some(tbl) = schema_model.tables.get_mut(key) {
-                                    tbl.ddl = ddl_opt;
-                                } else {
-                                    let mut tbl = Table::new(key.clone());
-                                    tbl.ddl = ddl_opt;
-                                    schema_model.tables.insert(key.clone(), tbl);
-                                }
+                    DdlResult::Single(ddl_opt) => match job.object.object_type {
+                        ObjectType::Table => {
+                            if let Some(tbl) = schema_model.tables.get_mut(key) {
+                                tbl.ddl = ddl_opt;
+                            } else {
+                                let mut tbl = Table::new(key.clone());
+                                tbl.ddl = ddl_opt;
+                                schema_model.tables.insert(key.clone(), tbl);
                             }
-                            ObjectType::View => {
-                                if let Some(v) = schema_model.views.get_mut(key) {
-                                    v.ddl = ddl_opt;
-                                } else {
-                                    let mut v = Table::view(key.clone());
-                                    v.ddl = ddl_opt;
-                                    schema_model.views.insert(key.clone(), v);
-                                }
-                            }
-                            ObjectType::Function | ObjectType::Procedure => {
-                                if let Some(r) = schema_model.routines.get_mut(key) {
-                                    r.ddl = ddl_opt;
-                                } else {
-                                    let mut r = if job.object.object_type == ObjectType::Function {
-                                        Routine::function(key.clone(), None)
-                                    } else {
-                                        Routine::procedure(key.clone())
-                                    };
-                                    r.ddl = ddl_opt;
-                                    schema_model.routines.insert(key.clone(), r);
-                                }
-                            }
-                            ObjectType::Index => {
-                                if let Some(idx) = schema_model.indexes.get_mut(key) {
-                                    idx.ddl = ddl_opt;
-                                } else {
-                                    let mut idx =
-                                        Index::new(key.clone(), ObjectKey::new(&key.owner, "UNKNOWN"), "NORMAL", false);
-                                    idx.ddl = ddl_opt;
-                                    schema_model.indexes.insert(key.clone(), idx);
-                                }
-                            }
-                            ObjectType::Trigger => {
-                                if let Some(trg) = schema_model.triggers.get_mut(key) {
-                                    trg.ddl = ddl_opt;
-                                } else {
-                                    let mut trg = Trigger::new(key.clone(), None, "UNKNOWN", "UNKNOWN");
-                                    trg.ddl = ddl_opt;
-                                    schema_model.triggers.insert(key.clone(), trg);
-                                }
-                            }
-                            ObjectType::Synonym => {
-                                if let Some(syn) = schema_model.synonyms.get_mut(key) {
-                                    syn.ddl = ddl_opt;
-                                } else {
-                                    let mut syn = Synonym::new(
-                                        key.clone(),
-                                        ObjectKey::new(&key.owner, "UNKNOWN"),
-                                    );
-                                    syn.ddl = ddl_opt;
-                                    schema_model.synonyms.insert(key.clone(), syn);
-                                }
-                            }
-                            _ => {}
                         }
-                    }
+                        ObjectType::View => {
+                            if let Some(v) = schema_model.views.get_mut(key) {
+                                v.ddl = ddl_opt;
+                            } else {
+                                let mut v = Table::view(key.clone());
+                                v.ddl = ddl_opt;
+                                schema_model.views.insert(key.clone(), v);
+                            }
+                        }
+                        ObjectType::Function | ObjectType::Procedure => {
+                            if let Some(r) = schema_model.routines.get_mut(key) {
+                                r.ddl = ddl_opt;
+                            } else {
+                                let mut r = if job.object.object_type == ObjectType::Function {
+                                    Routine::function(key.clone(), None)
+                                } else {
+                                    Routine::procedure(key.clone())
+                                };
+                                r.ddl = ddl_opt;
+                                schema_model.routines.insert(key.clone(), r);
+                            }
+                        }
+                        ObjectType::Index => {
+                            if let Some(idx) = schema_model.indexes.get_mut(key) {
+                                idx.ddl = ddl_opt;
+                            } else {
+                                let mut idx = Index::new(
+                                    key.clone(),
+                                    ObjectKey::new(&key.owner, "UNKNOWN"),
+                                    "NORMAL",
+                                    false,
+                                );
+                                idx.ddl = ddl_opt;
+                                schema_model.indexes.insert(key.clone(), idx);
+                            }
+                        }
+                        ObjectType::Trigger => {
+                            if let Some(trg) = schema_model.triggers.get_mut(key) {
+                                trg.ddl = ddl_opt;
+                            } else {
+                                let mut trg = Trigger::new(key.clone(), None, "UNKNOWN", "UNKNOWN");
+                                trg.ddl = ddl_opt;
+                                schema_model.triggers.insert(key.clone(), trg);
+                            }
+                        }
+                        ObjectType::Synonym => {
+                            if let Some(syn) = schema_model.synonyms.get_mut(key) {
+                                syn.ddl = ddl_opt;
+                            } else {
+                                let mut syn = Synonym::new(
+                                    key.clone(),
+                                    ObjectKey::new(&key.owner, "UNKNOWN"),
+                                );
+                                syn.ddl = ddl_opt;
+                                schema_model.synonyms.insert(key.clone(), syn);
+                            }
+                        }
+                        _ => {}
+                    },
                     DdlResult::Package { spec, body } => {
                         if let Some(pkg) = schema_model.packages.get_mut(key) {
                             pkg.spec_ddl = spec;
