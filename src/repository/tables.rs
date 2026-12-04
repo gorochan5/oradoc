@@ -5,7 +5,7 @@
 //! Implements bulk queries for schema-wide efficiency.
 
 use std::collections::BTreeMap;
-use sibyl::Session;
+use oracledb::Connection;
 
 use super::format_data_type;
 use crate::model::{Column, ObjectKey, Table};
@@ -14,8 +14,8 @@ use crate::model::{Column, ObjectKey, Table};
 ///
 /// Queries `ALL_TABLES`, `ALL_TAB_COMMENTS`, `ALL_TAB_COLUMNS`, and `ALL_COL_COMMENTS` in bulk,
 /// strictly enforcing deterministic `ORDER BY` clauses.
-pub async fn fetch_tables(
-    session: &Session<'_>,
+pub fn fetch_tables(
+    session: &Connection,
     owner: &str,
     table_filter: Option<&[&str]>,
 ) -> anyhow::Result<BTreeMap<ObjectKey, Table>> {
@@ -23,13 +23,13 @@ pub async fn fetch_tables(
     tracing::info!(owner = %owner_upper, "Fetching tables metadata from Oracle catalog...");
 
     // 1. Fetch table headers & table-level comments
-    let mut tables = fetch_table_headers(session, &owner_upper, table_filter).await?;
+    let mut tables = fetch_table_headers(session, &owner_upper, table_filter)?;
     if tables.is_empty() {
         return Ok(tables);
     }
 
     // 2. Fetch table columns and column-level comments in bulk
-    fetch_and_attach_columns(session, &owner_upper, &mut tables, table_filter).await?;
+    fetch_and_attach_columns(session, &owner_upper, &mut tables, table_filter)?;
 
     tracing::info!(
         owner = %owner_upper,
@@ -41,8 +41,8 @@ pub async fn fetch_tables(
 }
 
 /// Fetches table headers and table-level comments from `ALL_TABLES` and `ALL_TAB_COMMENTS`.
-async fn fetch_table_headers(
-    session: &Session<'_>,
+fn fetch_table_headers(
+    session: &Connection,
     owner: &str,
     table_filter: Option<&[&str]>,
 ) -> anyhow::Result<BTreeMap<ObjectKey, Table>> {
@@ -76,19 +76,14 @@ async fn fetch_table_headers(
 
     sql.push_str("ORDER BY t.TABLE_NAME ASC");
 
-    let stmt = session
-        .prepare(&sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_TABLES query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(&sql, &[("owner", &owner)])
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_TABLES query: {e}"))?;
 
     let mut map = BTreeMap::new();
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch ALL_TABLES row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch ALL_TABLES row: {e}"))?;
         let tbl_owner: String = row
             .get(0)
             .map_err(|e| anyhow::anyhow!("failed to read OWNER from ALL_TABLES: {e}"))?;
@@ -115,8 +110,8 @@ async fn fetch_table_headers(
 
 /// Bulk fetches column definitions and comments from `ALL_TAB_COLUMNS` and `ALL_COL_COMMENTS`
 /// and attaches them to corresponding `Table` instances.
-async fn fetch_and_attach_columns(
-    session: &Session<'_>,
+fn fetch_and_attach_columns(
+    session: &Connection,
     owner: &str,
     tables: &mut BTreeMap<ObjectKey, Table>,
     table_filter: Option<&[&str]>,
@@ -156,17 +151,12 @@ async fn fetch_and_attach_columns(
 
     sql.push_str("ORDER BY c.TABLE_NAME ASC, c.COLUMN_ID ASC NULLS LAST, c.COLUMN_NAME ASC");
 
-    let stmt = session
-        .prepare(&sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_TAB_COLUMNS query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(&sql, &[("owner", &owner)])
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_TAB_COLUMNS query: {e}"))?;
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch ALL_TAB_COLUMNS row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch ALL_TAB_COLUMNS row: {e}"))?;
         let tbl_owner: String = row
             .get(0)
             .map_err(|e| anyhow::anyhow!("failed to read OWNER from ALL_TAB_COLUMNS: {e}"))?;

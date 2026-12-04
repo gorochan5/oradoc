@@ -5,7 +5,7 @@
 //! Resolves structural dependency links across tables, views, PL/SQL routines, packages, and triggers.
 
 use std::collections::{BTreeMap, BTreeSet};
-use sibyl::Session;
+use oracledb::Connection;
 
 use crate::model::package::Package;
 use crate::model::routine::Routine;
@@ -18,8 +18,8 @@ use crate::model::{ObjectKey, Table};
 /// referenced `ObjectKey`s.
 ///
 /// Enforces deterministic `ORDER BY NAME ASC, TYPE ASC, REFERENCED_OWNER ASC, REFERENCED_NAME ASC, REFERENCED_TYPE ASC`.
-pub async fn fetch_dependencies(
-    session: &Session<'_>,
+pub fn fetch_dependencies(
+    session: &Connection,
     owner: &str,
     name_filter: Option<&[&str]>,
 ) -> anyhow::Result<BTreeMap<ObjectKey, BTreeSet<ObjectKey>>> {
@@ -53,19 +53,14 @@ pub async fn fetch_dependencies(
 
     sql.push_str("ORDER BY NAME ASC, TYPE ASC, REFERENCED_OWNER ASC, REFERENCED_NAME ASC, REFERENCED_TYPE ASC");
 
-    let stmt = session
-        .prepare(&sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_DEPENDENCIES query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(&sql, &[("owner", &owner_upper)])
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_DEPENDENCIES query: {e}"))?;
 
     let mut dependencies: BTreeMap<ObjectKey, BTreeSet<ObjectKey>> = BTreeMap::new();
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch dependency row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch dependency row: {e}"))?;
         let src_owner: String = row.get(0)?;
         let src_name: String = row.get(1)?;
         let _src_type: String = row.get(2)?;

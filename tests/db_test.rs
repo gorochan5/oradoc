@@ -1,7 +1,7 @@
 //! Integration tests for Oracle connect descriptor builder and session pool configuration.
 //!
 //! Validates:
-//! - SRS.md §6.2 (Global Oracle pool holding SessionPool<'static>)
+//! - SRS.md §6.2 (Global Oracle pool holding `oracledb::Pool`)
 //! - SRS.md §7 (Oracle Connection Requirements & descriptor construction)
 //! - SRS.md §17 (Concurrency bounds via semaphore)
 //! - FRD.md §2 UC-02 (Connectivity validation flow)

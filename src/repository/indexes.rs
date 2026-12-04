@@ -5,7 +5,7 @@
 //! Collects column positions, sort order (ASC/DESC), and function-based expressions.
 
 use std::collections::BTreeMap;
-use sibyl::Session;
+use oracledb::Connection;
 
 use crate::model::index::{Index, IndexColumn};
 use crate::model::ObjectKey;
@@ -13,8 +13,8 @@ use crate::model::ObjectKey;
 /// Fetches all indexes owned by `owner` in bulk from the Oracle catalog.
 ///
 /// Queries `ALL_INDEXES`, `ALL_IND_COLUMNS`, and `ALL_IND_EXPRESSIONS` with deterministic `ORDER BY`.
-pub async fn fetch_indexes(
-    session: &Session<'_>,
+pub fn fetch_indexes(
+    session: &Connection,
     owner: &str,
     index_filter: Option<&[&str]>,
 ) -> anyhow::Result<BTreeMap<ObjectKey, Index>> {
@@ -22,16 +22,16 @@ pub async fn fetch_indexes(
     tracing::info!(owner = %owner_upper, "Fetching indexes from Oracle catalog...");
 
     // 1. Fetch index headers
-    let mut indexes = fetch_index_headers(session, &owner_upper, index_filter).await?;
+    let mut indexes = fetch_index_headers(session, &owner_upper, index_filter)?;
     if indexes.is_empty() {
         return Ok(indexes);
     }
 
     // 2. Fetch index columns in bulk
-    attach_index_columns(session, &owner_upper, &mut indexes, index_filter).await?;
+    attach_index_columns(session, &owner_upper, &mut indexes, index_filter)?;
 
     // 3. Fetch function-based expressions if any
-    attach_index_expressions(session, &owner_upper, &mut indexes).await?;
+    attach_index_expressions(session, &owner_upper, &mut indexes)?;
 
     tracing::info!(
         owner = %owner_upper,
@@ -43,8 +43,8 @@ pub async fn fetch_indexes(
 }
 
 /// Queries `ALL_INDEXES` with deterministic ordering.
-async fn fetch_index_headers(
-    session: &Session<'_>,
+fn fetch_index_headers(
+    session: &Connection,
     owner: &str,
     index_filter: Option<&[&str]>,
 ) -> anyhow::Result<BTreeMap<ObjectKey, Index>> {
@@ -77,19 +77,14 @@ async fn fetch_index_headers(
 
     sql.push_str("ORDER BY INDEX_NAME ASC");
 
-    let stmt = session
-        .prepare(&sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_INDEXES query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(&sql, &[("owner", &owner)])
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_INDEXES query: {e}"))?;
 
     let mut map = BTreeMap::new();
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch ALL_INDEXES row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch ALL_INDEXES row: {e}"))?;
         let idx_owner: String = row
             .get(0)
             .map_err(|e| anyhow::anyhow!("failed to read OWNER from ALL_INDEXES: {e}"))?;
@@ -126,8 +121,8 @@ async fn fetch_index_headers(
 }
 
 /// Bulk queries `ALL_IND_COLUMNS` and populates the column list for each index.
-async fn attach_index_columns(
-    session: &Session<'_>,
+fn attach_index_columns(
+    session: &Connection,
     owner: &str,
     indexes: &mut BTreeMap<ObjectKey, Index>,
     index_filter: Option<&[&str]>,
@@ -157,17 +152,12 @@ async fn attach_index_columns(
 
     sql.push_str("ORDER BY INDEX_NAME ASC, COLUMN_POSITION ASC");
 
-    let stmt = session
-        .prepare(&sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_IND_COLUMNS query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(&sql, &[("owner", &owner)])
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_IND_COLUMNS query: {e}"))?;
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch ALL_IND_COLUMNS row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch ALL_IND_COLUMNS row: {e}"))?;
         let idx_owner: String = row.get(0)?;
         let idx_name: String = row.get(1)?;
         let col_name: String = row.get(2)?;
@@ -184,8 +174,8 @@ async fn attach_index_columns(
 }
 
 /// Bulk queries `ALL_IND_EXPRESSIONS` to enrich function-based index columns.
-async fn attach_index_expressions(
-    session: &Session<'_>,
+fn attach_index_expressions(
+    session: &Connection,
     owner: &str,
     indexes: &mut BTreeMap<ObjectKey, Index>,
 ) -> anyhow::Result<()> {
@@ -199,23 +189,18 @@ async fn attach_index_expressions(
            AND INDEX_NAME NOT LIKE 'BIN$%' \
          ORDER BY INDEX_NAME ASC, COLUMN_POSITION ASC";
 
-    let stmt = match session.prepare(sql).await {
-        Ok(s) => s,
+    let rows = match session.query_named(sql, &[("owner", &owner)]) {
+        Ok(r) => r,
         Err(e) => {
             tracing::debug!("ALL_IND_EXPRESSIONS query skipped or unavailable: {e}");
             return Ok(());
         }
     };
 
-    let rows = match stmt.query(&owner).await {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::debug!("ALL_IND_EXPRESSIONS query execution skipped: {e}");
-            return Ok(());
-        }
-    };
-
-    while let Ok(Some(row)) = rows.next().await {
+    for row_res in rows {
+        let Ok(row) = row_res else {
+            continue;
+        };
         let idx_owner: String = match row.get(0) {
             Ok(o) => o,
             Err(_) => continue,

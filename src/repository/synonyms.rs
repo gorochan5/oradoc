@@ -5,7 +5,7 @@
 //! Resolves target object identities, database links, and public/private scope.
 
 use std::collections::BTreeMap;
-use sibyl::Session;
+use oracledb::Connection;
 
 use crate::model::synonym::Synonym;
 use crate::model::ObjectKey;
@@ -13,8 +13,8 @@ use crate::model::ObjectKey;
 /// Fetches synonyms defined for a schema owner (and optionally PUBLIC synonyms pointing to owner's objects).
 ///
 /// Enforces deterministic `ORDER BY OWNER ASC, SYNONYM_NAME ASC`.
-pub async fn fetch_synonyms(
-    session: &Session<'_>,
+pub fn fetch_synonyms(
+    session: &Connection,
     owner: &str,
     include_public: bool,
     synonym_filter: Option<&[&str]>,
@@ -61,19 +61,14 @@ pub async fn fetch_synonyms(
 
     sql.push_str("ORDER BY OWNER ASC, SYNONYM_NAME ASC");
 
-    let stmt = session
-        .prepare(&sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_SYNONYMS query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(&sql, &[("owner", &owner_upper)])
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_SYNONYMS query: {e}"))?;
 
     let mut synonyms = BTreeMap::new();
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch ALL_SYNONYMS row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch ALL_SYNONYMS row: {e}"))?;
         let syn_owner: String = row
             .get(0)
             .map_err(|e| anyhow::anyhow!("failed to read OWNER from ALL_SYNONYMS: {e}"))?;

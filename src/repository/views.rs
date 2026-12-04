@@ -5,7 +5,7 @@
 //! Uses `Table::view` domain representation with column and comment enrichment.
 
 use std::collections::BTreeMap;
-use sibyl::Session;
+use oracledb::Connection;
 
 use super::format_data_type;
 use crate::model::{Column, ObjectKey, Table};
@@ -13,8 +13,8 @@ use crate::model::{Column, ObjectKey, Table};
 /// Fetches all views owned by `owner` from `ALL_VIEWS`, `ALL_TAB_COMMENTS`, and `ALL_TAB_COLUMNS`.
 ///
 /// Enforces deterministic `ORDER BY VIEW_NAME ASC`.
-pub async fn fetch_views(
-    session: &Session<'_>,
+pub fn fetch_views(
+    session: &Connection,
     owner: &str,
     view_filter: Option<&[&str]>,
 ) -> anyhow::Result<BTreeMap<ObjectKey, Table>> {
@@ -22,13 +22,13 @@ pub async fn fetch_views(
     tracing::info!(owner = %owner_upper, "Fetching views from Oracle catalog...");
 
     // 1. Fetch view headers & comments
-    let mut views = fetch_view_headers(session, &owner_upper, view_filter).await?;
+    let mut views = fetch_view_headers(session, &owner_upper, view_filter)?;
     if views.is_empty() {
         return Ok(views);
     }
 
     // 2. Fetch view columns & column comments in bulk
-    fetch_and_attach_view_columns(session, &owner_upper, &mut views, view_filter).await?;
+    fetch_and_attach_view_columns(session, &owner_upper, &mut views, view_filter)?;
 
     tracing::info!(
         owner = %owner_upper,
@@ -40,8 +40,8 @@ pub async fn fetch_views(
 }
 
 /// Queries `ALL_VIEWS` and `ALL_TAB_COMMENTS` for view definitions.
-async fn fetch_view_headers(
-    session: &Session<'_>,
+fn fetch_view_headers(
+    session: &Connection,
     owner: &str,
     view_filter: Option<&[&str]>,
 ) -> anyhow::Result<BTreeMap<ObjectKey, Table>> {
@@ -73,19 +73,14 @@ async fn fetch_view_headers(
 
     sql.push_str("ORDER BY v.VIEW_NAME ASC");
 
-    let stmt = session
-        .prepare(&sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_VIEWS query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(&sql, &[("owner", &owner)])
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_VIEWS query: {e}"))?;
 
     let mut map = BTreeMap::new();
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch ALL_VIEWS row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch ALL_VIEWS row: {e}"))?;
         let view_owner: String = row
             .get(0)
             .map_err(|e| anyhow::anyhow!("failed to read OWNER from ALL_VIEWS: {e}"))?;
@@ -110,8 +105,8 @@ async fn fetch_view_headers(
 }
 
 /// Bulk queries columns of views from `ALL_TAB_COLUMNS` and attaches them to corresponding `Table` instances.
-async fn fetch_and_attach_view_columns(
-    session: &Session<'_>,
+fn fetch_and_attach_view_columns(
+    session: &Connection,
     owner: &str,
     views: &mut BTreeMap<ObjectKey, Table>,
     view_filter: Option<&[&str]>,
@@ -154,17 +149,12 @@ async fn fetch_and_attach_view_columns(
 
     sql.push_str("ORDER BY c.TABLE_NAME ASC, c.COLUMN_ID ASC NULLS LAST, c.COLUMN_NAME ASC");
 
-    let stmt = session
-        .prepare(&sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_TAB_COLUMNS for views query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(&sql, &[("owner", &owner)])
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_TAB_COLUMNS for views query: {e}"))?;
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch view column row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch view column row: {e}"))?;
         let v_owner: String = row.get(0)?;
         let v_name: String = row.get(1)?;
         let col_name: String = row.get(2)?;

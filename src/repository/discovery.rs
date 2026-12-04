@@ -5,7 +5,7 @@
 
 use std::fmt;
 use serde::{Deserialize, Serialize};
-use sibyl::Session;
+use oracledb::Connection;
 
 use crate::config::{ExtractionConfig, FilterConfig};
 use crate::model::{ObjectKey, ObjectType};
@@ -68,8 +68,8 @@ impl ExtractionJob {
 ///
 /// Strictly enforces deterministic ordering:
 /// `ORDER BY OBJECT_TYPE ASC, OBJECT_NAME ASC`.
-pub async fn discover_objects(
-    session: &Session<'_>,
+pub fn discover_objects(
+    session: &Connection,
     owner: &str,
     config: &ExtractionConfig,
 ) -> anyhow::Result<Vec<DiscoveredObject>> {
@@ -120,19 +120,14 @@ pub async fn discover_objects(
          ORDER BY OBJECT_TYPE ASC, OBJECT_NAME ASC"
     );
 
-    let stmt = session
-        .prepare(&query_sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare discovery query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner_upper.as_str())
-        .await
+    let rows = session
+        .query_named(&query_sql, &[("owner", &owner_upper)])
         .map_err(|e| anyhow::anyhow!("failed to execute discovery query: {e}"))?;
 
     let mut discovered = Vec::new();
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch discovery row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch discovery row: {e}"))?;
         let obj_owner: String = row
             .get(0)
             .map_err(|e| anyhow::anyhow!("failed to read OWNER from ALL_OBJECTS: {e}"))?;
