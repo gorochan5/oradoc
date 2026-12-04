@@ -5,7 +5,7 @@
 //! Resolves foreign key parent tables and column mappings in bulk.
 
 use std::collections::BTreeMap;
-use sibyl::Session;
+use oracledb::Connection;
 
 use crate::model::table::{Constraint, ConstraintType};
 use crate::model::{ObjectKey, Table};
@@ -13,8 +13,8 @@ use crate::model::{ObjectKey, Table};
 /// Fetches constraints defined on tables owned by `owner`, grouped by table `ObjectKey`.
 ///
 /// Executes bulk queries on `ALL_CONSTRAINTS` and `ALL_CONS_COLUMNS` with deterministic ordering.
-pub async fn fetch_constraints(
-    session: &Session<'_>,
+pub fn fetch_constraints(
+    session: &Connection,
     owner: &str,
     table_filter: Option<&[&str]>,
 ) -> anyhow::Result<BTreeMap<ObjectKey, Vec<Constraint>>> {
@@ -22,16 +22,16 @@ pub async fn fetch_constraints(
     tracing::info!(owner = %owner_upper, "Fetching constraints from Oracle catalog...");
 
     // 1. Fetch constraint definitions
-    let mut constraints_map = fetch_constraint_definitions(session, &owner_upper, table_filter).await?;
+    let mut constraints_map = fetch_constraint_definitions(session, &owner_upper, table_filter)?;
     if constraints_map.is_empty() {
         return Ok(constraints_map);
     }
 
     // 2. Fetch constraint column mappings in bulk
-    attach_constraint_columns(session, &owner_upper, &mut constraints_map, table_filter).await?;
+    attach_constraint_columns(session, &owner_upper, &mut constraints_map, table_filter)?;
 
     // 3. Fetch foreign key referenced parent columns
-    attach_foreign_key_referenced_columns(session, &owner_upper, &mut constraints_map).await?;
+    attach_foreign_key_referenced_columns(session, &owner_upper, &mut constraints_map)?;
 
     tracing::info!(
         owner = %owner_upper,
@@ -57,8 +57,8 @@ pub fn attach_constraints_to_tables(
 }
 
 /// Queries `ALL_CONSTRAINTS` joined with parent constraint metadata for Foreign Keys.
-async fn fetch_constraint_definitions(
-    session: &Session<'_>,
+fn fetch_constraint_definitions(
+    session: &Connection,
     owner: &str,
     table_filter: Option<&[&str]>,
 ) -> anyhow::Result<BTreeMap<ObjectKey, Vec<Constraint>>> {
@@ -97,19 +97,14 @@ async fn fetch_constraint_definitions(
 
     sql.push_str("ORDER BY c.TABLE_NAME ASC, c.CONSTRAINT_NAME ASC");
 
-    let stmt = session
-        .prepare(&sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_CONSTRAINTS query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(&sql, &[("owner", &owner)])
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_CONSTRAINTS query: {e}"))?;
 
     let mut result: BTreeMap<ObjectKey, Vec<Constraint>> = BTreeMap::new();
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch ALL_CONSTRAINTS row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch ALL_CONSTRAINTS row: {e}"))?;
         let tbl_owner: String = row
             .get(0)
             .map_err(|e| anyhow::anyhow!("failed to read OWNER from ALL_CONSTRAINTS: {e}"))?;
@@ -151,8 +146,8 @@ async fn fetch_constraint_definitions(
 }
 
 /// Bulk queries `ALL_CONS_COLUMNS` and populates the column lists of constraints.
-async fn attach_constraint_columns(
-    session: &Session<'_>,
+fn attach_constraint_columns(
+    session: &Connection,
     owner: &str,
     constraints_by_table: &mut BTreeMap<ObjectKey, Vec<Constraint>>,
     table_filter: Option<&[&str]>,
@@ -183,17 +178,12 @@ async fn attach_constraint_columns(
 
     sql.push_str("ORDER BY TABLE_NAME ASC, CONSTRAINT_NAME ASC, POSITION ASC NULLS LAST, COLUMN_NAME ASC");
 
-    let stmt = session
-        .prepare(&sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_CONS_COLUMNS query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(&sql, &[("owner", &owner)])
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_CONS_COLUMNS query: {e}"))?;
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch ALL_CONS_COLUMNS row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch ALL_CONS_COLUMNS row: {e}"))?;
         let tbl_owner: String = row
             .get(0)
             .map_err(|e| anyhow::anyhow!("failed to read OWNER from ALL_CONS_COLUMNS: {e}"))?;
@@ -219,8 +209,8 @@ async fn attach_constraint_columns(
 }
 
 /// Bulk queries parent table columns for referential constraints ('R').
-async fn attach_foreign_key_referenced_columns(
-    session: &Session<'_>,
+fn attach_foreign_key_referenced_columns(
+    session: &Connection,
     owner: &str,
     constraints_by_table: &mut BTreeMap<ObjectKey, Vec<Constraint>>,
 ) -> anyhow::Result<()> {
@@ -241,17 +231,12 @@ async fn attach_foreign_key_referenced_columns(
            AND c.TABLE_NAME NOT LIKE 'BIN$%' \
          ORDER BY c.TABLE_NAME ASC, c.CONSTRAINT_NAME ASC, col.POSITION ASC NULLS LAST, col.COLUMN_NAME ASC";
 
-    let stmt = session
-        .prepare(sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare FK referenced columns query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(sql, &[("owner", &owner)])
         .map_err(|e| anyhow::anyhow!("failed to execute FK referenced columns query: {e}"))?;
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch FK referenced row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch FK referenced row: {e}"))?;
         let fk_owner: String = row.get(0)?;
         let fk_table: String = row.get(1)?;
         let fk_name: String = row.get(2)?;

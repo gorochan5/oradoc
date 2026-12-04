@@ -1,7 +1,7 @@
-//! Oracle session pool management, safe OCI environment leaking, concurrency control, and connectivity probing.
+//! Oracle connection pool management, concurrency control, and connectivity probing.
 //!
 //! Adheres strictly to:
-//! - SRS.md §6.2: Global Oracle pool holding `SessionPool<'static>` via intentional safe environment leaking.
+//! - SRS.md §6.2: Global Oracle pool holding `oracledb::Pool` in `OnceLock`.
 //! - SRS.md §7: Pool configuration, bounds validation (`pool_min <= pool_max`), and connection requirements.
 //! - SRS.md §17: Tokio-based concurrency bounding active session checkout to `pool_max` via semaphore.
 //! - FRD.md §2 UC-02: Oracle connectivity validation via `SELECT 1 FROM DUAL`.
@@ -13,19 +13,16 @@
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, OnceLock};
 
-use sibyl::{Environment, SessionPool};
+use oracledb::{Connection, Pool};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-/// Global Oracle session pool singleton.
+/// Global Oracle connection pool singleton.
 ///
-/// Holds the process-wide [`SessionPool<'static>`] initialized during startup (SRS.md §6.2).
-pub static ORACLE_POOL: OnceLock<SessionPool<'static>> = OnceLock::new();
+/// Holds the process-wide [`oracledb::Pool`] initialized during startup (SRS.md §6.2).
+pub static ORACLE_POOL: OnceLock<Pool> = OnceLock::new();
 
 /// Global concurrency semaphore limiting concurrent Oracle session acquisitions to `pool_max` (SRS.md §17).
 static POOL_SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
-
-/// Cached static reference to the leaked Oracle OCI [`Environment`].
-static OCI_ENV: OnceLock<&'static Environment> = OnceLock::new();
 
 /// Configuration options for creating an Oracle session pool.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,39 +110,12 @@ impl PoolConfig {
     }
 }
 
-/// Safely initializes and leaks a process-wide Oracle OCI [`Environment`].
+/// Creates a new Oracle [`oracledb::Pool`] from the provided configuration.
 ///
-/// Under Sibyl, [`SessionPool`] requires `&'a Environment`. In order for the pool to be stored
-/// in a global static singleton `ORACLE_POOL: OnceLock<SessionPool<'static>>`, its environment must
-/// live for `'static`.
-///
-/// We safely achieve this using `Box::leak(Box::new(Environment::new()?))` without any `unsafe` code.
-/// This strictly satisfies SRS.md §6.2:
-/// "The OCI environment is intentionally leaked so that the session pool can safely retain a
-/// `'static` environment lifetime for the duration of the process."
-pub fn get_or_init_environment() -> anyhow::Result<&'static Environment> {
-    if let Some(&env) = OCI_ENV.get() {
-        return Ok(env);
-    }
-
-    let env = Environment::new()
-        .map_err(|e| anyhow::anyhow!("failed to initialize Oracle OCI environment: {e}"))?;
-
-    // Safe leak to promote &Environment to &'static Environment
-    let leaked: &'static Environment = Box::leak(Box::new(env));
-    let _ = OCI_ENV.set(leaked);
-
-    Ok(OCI_ENV.get().copied().unwrap_or(leaked))
-}
-
-/// Creates a new Oracle [`SessionPool<'static>`] from the provided configuration.
-///
-/// Initializes the OCI environment, leaks it safely to satisfy `'static`, and creates
-/// an asynchronous session pool bounded by `pool_min` and `pool_max`.
-pub async fn create_session_pool(config: &PoolConfig) -> anyhow::Result<SessionPool<'static>> {
+/// Creates a pure-Rust connection pool bounded by `pool_min` and `pool_max`
+/// without requiring any OCI environment or external client libraries.
+pub fn create_session_pool(config: &PoolConfig) -> anyhow::Result<Pool> {
     config.validate()?;
-
-    let env = get_or_init_environment()?;
 
     tracing::debug!(
         dbname = %config.dbname,
@@ -153,52 +123,51 @@ pub async fn create_session_pool(config: &PoolConfig) -> anyhow::Result<SessionP
         pool_min = config.pool_min,
         pool_max = config.pool_max,
         pool_inc = config.pool_inc,
-        "Creating Oracle OCI session pool..."
+        "Creating Oracle connection pool..."
     );
 
-    let pool = env
-        .create_session_pool(
-            &config.dbname,
-            &config.user,
-            &config.password,
-            config.pool_min,
-            config.pool_inc,
-            config.pool_max,
-        )
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to create Oracle session pool: {e}"))?;
+    let oracle_cfg = oracledb::PoolConfig::default()
+        .set_credentials(&config.user, &config.password)
+        .set_connect_string(&config.dbname)
+        .map_err(|e| anyhow::anyhow!("invalid Oracle connection string '{}': {e}", config.dbname))?
+        .set_min_connections(config.pool_min)
+        .set_max_connections(config.pool_max)
+        .set_connection_increment(config.pool_inc);
+
+    let pool = oracledb::create_pool(oracle_cfg)
+        .map_err(|e| anyhow::anyhow!("failed to create Oracle connection pool: {e}"))?;
 
     Ok(pool)
 }
 
-/// Initializes the global Oracle session pool singleton.
+/// Initializes the global Oracle connection pool singleton.
 ///
 /// Adheres strictly to SRS.md §6.2:
 /// "Repeated initialization must fail rather than overwrite an existing configuration."
-pub fn init(pool: SessionPool<'static>) -> anyhow::Result<()> {
+pub fn init(pool: Pool) -> anyhow::Result<()> {
     ORACLE_POOL
         .set(pool)
         .map_err(|_| anyhow::anyhow!("Oracle session pool has already been initialized"))
 }
 
-/// Retrieves a reference to the global Oracle session pool singleton.
+/// Retrieves a reference to the global Oracle connection pool singleton.
 ///
 /// # Panics
 /// Panics if called before [`init`], adhering strictly to SRS.md §6.2:
 /// "Calling `get()` before initialization is a programming error."
-pub fn get() -> &'static SessionPool<'static> {
+pub fn get() -> &'static Pool {
     ORACLE_POOL
         .get()
         .expect("Oracle session pool has not been initialized; call init() first")
 }
 
-/// Checks whether the global Oracle session pool singleton has been initialized.
+/// Checks whether the global Oracle connection pool singleton has been initialized.
 pub fn is_initialized() -> bool {
     ORACLE_POOL.get().is_some()
 }
 
-/// Attempts to retrieve the global Oracle session pool singleton, returning `None` if uninitialized.
-pub fn try_get() -> Option<&'static SessionPool<'static>> {
+/// Attempts to retrieve the global Oracle connection pool singleton, returning `None` if uninitialized.
+pub fn try_get() -> Option<&'static Pool> {
     ORACLE_POOL.get()
 }
 
@@ -230,53 +199,53 @@ fn get_or_default_semaphore() -> &'static Arc<Semaphore> {
     })
 }
 
-/// Convenience startup function that creates the session pool, configures the concurrency semaphore
+/// Convenience startup function that creates the connection pool, configures the concurrency semaphore
 /// bounded by `config.pool_max`, and registers the pool in [`ORACLE_POOL`].
-pub async fn init_pool(config: &PoolConfig) -> anyhow::Result<&'static SessionPool<'static>> {
+pub fn init_pool(config: &PoolConfig) -> anyhow::Result<&'static Pool> {
     config.validate()?;
-    let pool = create_session_pool(config).await?;
+    let pool = create_session_pool(config)?;
     let _ = init_semaphore(config.pool_max);
     init(pool)?;
     tracing::info!(
         pool_min = config.pool_min,
         pool_max = config.pool_max,
-        "Oracle session pool and concurrency semaphore initialized successfully"
+        "Oracle connection pool and concurrency semaphore initialized successfully"
     );
     Ok(get())
 }
 
-/// RAII guard wrapping an acquired Oracle session bounded by a concurrency semaphore permit.
+/// RAII guard wrapping an acquired Oracle connection bounded by a concurrency semaphore permit.
 ///
 /// When dropped:
-/// 1. The session is returned to Sibyl's OCI session pool.
+/// 1. The connection is returned to the `oracledb` pool.
 /// 2. The semaphore permit is released back to the semaphore, permitting another task to proceed.
 pub struct PooledSession {
-    session: Option<sibyl::Session<'static>>,
+    session: Option<Connection>,
     permit: Option<OwnedSemaphorePermit>,
 }
 
 impl PooledSession {
-    /// Creates a new `PooledSession` wrapping a session and its semaphore permit.
-    pub fn new(session: sibyl::Session<'static>, permit: OwnedSemaphorePermit) -> Self {
+    /// Creates a new `PooledSession` wrapping a connection and its semaphore permit.
+    pub fn new(session: Connection, permit: OwnedSemaphorePermit) -> Self {
         Self {
             session: Some(session),
             permit: Some(permit),
         }
     }
 
-    /// Accesses the underlying [`sibyl::Session`].
-    pub fn session(&self) -> &sibyl::Session<'static> {
+    /// Accesses the underlying [`oracledb::Connection`].
+    pub fn session(&self) -> &Connection {
         self.session.as_ref().expect("session is active")
     }
 
-    /// Accesses the underlying [`sibyl::Session`] mutably.
-    pub fn session_mut(&mut self) -> &mut sibyl::Session<'static> {
+    /// Accesses the underlying [`oracledb::Connection`] mutably.
+    pub fn session_mut(&mut self) -> &mut Connection {
         self.session.as_mut().expect("session is active")
     }
 }
 
 impl Deref for PooledSession {
-    type Target = sibyl::Session<'static>;
+    type Target = Connection;
 
     fn deref(&self) -> &Self::Target {
         self.session.as_ref().expect("session is active")
@@ -289,22 +258,22 @@ impl DerefMut for PooledSession {
     }
 }
 
-impl AsRef<sibyl::Session<'static>> for PooledSession {
-    fn as_ref(&self) -> &sibyl::Session<'static> {
+impl AsRef<Connection> for PooledSession {
+    fn as_ref(&self) -> &Connection {
         self.session.as_ref().expect("session is active")
     }
 }
 
 impl Drop for PooledSession {
     fn drop(&mut self) {
-        // Drop the session first to return it to the OCI pool
+        // Drop the connection first to return it to the oracledb pool
         drop(self.session.take());
         // Then drop the permit to allow other callers through the semaphore
         drop(self.permit.take());
     }
 }
 
-/// Acquires a session from the global [`ORACLE_POOL`], bounded by the concurrency semaphore.
+/// Acquires a connection from the global [`ORACLE_POOL`], bounded by the concurrency semaphore.
 ///
 /// Implements the acquisition stage of the SRS.md §17 concurrency flow:
 /// `acquire pooled session -> query metadata / DDL -> release session`.
@@ -314,9 +283,9 @@ pub async fn acquire_session() -> anyhow::Result<PooledSession> {
     acquire_from(pool, sem).await
 }
 
-/// Acquires a session from a specific [`SessionPool`] bounded by a specific [`Semaphore`].
+/// Acquires a connection from a specific [`oracledb::Pool`] bounded by a specific [`Semaphore`].
 pub async fn acquire_from(
-    pool: &'static SessionPool<'static>,
+    pool: &'static Pool,
     semaphore: &Arc<Semaphore>,
 ) -> anyhow::Result<PooledSession> {
     let permit = semaphore
@@ -325,29 +294,29 @@ pub async fn acquire_from(
         .await
         .map_err(|e| anyhow::anyhow!("failed to acquire pool semaphore permit: {e}"))?;
 
-    let session = match pool.get_session().await {
-        Ok(s) => s,
-        Err(e) => {
+    let session = match tokio::task::spawn_blocking(move || pool.acquire()).await {
+        Ok(Ok(conn)) => conn,
+        Ok(Err(e)) => {
             // Permit is dropped automatically on error exit
-            return Err(anyhow::anyhow!("failed to checkout session from Oracle pool: {e}"));
+            return Err(anyhow::anyhow!(
+                "failed to checkout connection from Oracle pool: {e}"
+            ));
+        }
+        Err(join_err) => {
+            return Err(anyhow::anyhow!(
+                "pool acquisition task panicked or was cancelled: {join_err}"
+            ));
         }
     };
 
     Ok(PooledSession::new(session, permit))
 }
 
-/// Runs the connectivity probe `SELECT 1 FROM DUAL` on a specific active Oracle session.
-pub async fn check_session(session: &sibyl::Session<'_>) -> anyhow::Result<()> {
-    let stmt = session
-        .prepare("SELECT 1 FROM DUAL")
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare probe query 'SELECT 1 FROM DUAL': {e}"))?;
-
-    let row = stmt
-        .query_single(())
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to execute probe query 'SELECT 1 FROM DUAL': {e}"))?
-        .ok_or_else(|| anyhow::anyhow!("connectivity probe returned no rows from DUAL"))?;
+/// Runs the connectivity probe `SELECT 1 FROM DUAL` on a specific active Oracle connection.
+pub fn check_session(session: &Connection) -> anyhow::Result<()> {
+    let row = session
+        .query_row("SELECT 1 FROM DUAL", &[])
+        .map_err(|e| anyhow::anyhow!("failed to execute probe query 'SELECT 1 FROM DUAL': {e}"))?;
 
     let val: i32 = row
         .get(0)
@@ -368,7 +337,9 @@ pub async fn check_session(session: &sibyl::Session<'_>) -> anyhow::Result<()> {
 pub async fn check_connection() -> anyhow::Result<()> {
     tracing::debug!("Executing Oracle connectivity probe: SELECT 1 FROM DUAL");
     let session = acquire_session().await?;
-    check_session(&session).await?;
+    tokio::task::spawn_blocking(move || check_session(&session))
+        .await
+        .map_err(|e| anyhow::anyhow!("connectivity probe task panicked or was cancelled: {e}"))??;
     tracing::info!("Oracle database connectivity probe succeeded ('SELECT 1 FROM DUAL')");
     Ok(())
 }

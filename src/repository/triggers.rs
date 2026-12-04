@@ -5,7 +5,7 @@
 //! Resolves base object association, triggering events, and trigger timing.
 
 use std::collections::BTreeMap;
-use sibyl::Session;
+use oracledb::Connection;
 
 use crate::model::trigger::Trigger;
 use crate::model::ObjectKey;
@@ -13,8 +13,8 @@ use crate::model::ObjectKey;
 /// Fetches database triggers owned by `owner` from `ALL_TRIGGERS`.
 ///
 /// Enforces deterministic `ORDER BY TRIGGER_NAME ASC`.
-pub async fn fetch_triggers(
-    session: &Session<'_>,
+pub fn fetch_triggers(
+    session: &Connection,
     owner: &str,
     trigger_filter: Option<&[&str]>,
 ) -> anyhow::Result<BTreeMap<ObjectKey, Trigger>> {
@@ -51,19 +51,14 @@ pub async fn fetch_triggers(
 
     sql.push_str("ORDER BY TRIGGER_NAME ASC");
 
-    let stmt = session
-        .prepare(&sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_TRIGGERS query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(&sql, &[("owner", &owner_upper)])
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_TRIGGERS query: {e}"))?;
 
     let mut triggers = BTreeMap::new();
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch ALL_TRIGGERS row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch ALL_TRIGGERS row: {e}"))?;
         let trg_owner: String = row
             .get(0)
             .map_err(|e| anyhow::anyhow!("failed to read OWNER from ALL_TRIGGERS: {e}"))?;

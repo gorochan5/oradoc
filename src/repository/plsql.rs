@@ -5,7 +5,7 @@
 //! Handles stored functions, procedures, and PL/SQL package subprograms.
 
 use std::collections::BTreeMap;
-use sibyl::Session;
+use oracledb::Connection;
 
 use crate::model::package::Package;
 use crate::model::routine::{ParameterMode, Routine, RoutineParameter};
@@ -14,8 +14,8 @@ use crate::model::ObjectKey;
 /// Fetches standalone functions and procedures owned by `owner`.
 ///
 /// Queries `ALL_OBJECTS` and `ALL_ARGUMENTS` in bulk with deterministic `ORDER BY`.
-pub async fn fetch_routines(
-    session: &Session<'_>,
+pub fn fetch_routines(
+    session: &Connection,
     owner: &str,
     routine_filter: Option<&[&str]>,
 ) -> anyhow::Result<BTreeMap<ObjectKey, Routine>> {
@@ -23,13 +23,13 @@ pub async fn fetch_routines(
     tracing::info!(owner = %owner_upper, "Fetching routines (functions/procedures) from Oracle catalog...");
 
     // 1. Fetch routine objects
-    let mut routines = fetch_routine_headers(session, &owner_upper, routine_filter).await?;
+    let mut routines = fetch_routine_headers(session, &owner_upper, routine_filter)?;
     if routines.is_empty() {
         return Ok(routines);
     }
 
     // 2. Fetch parameters and return types
-    attach_routine_parameters(session, &owner_upper, &mut routines, routine_filter).await?;
+    attach_routine_parameters(session, &owner_upper, &mut routines, routine_filter)?;
 
     tracing::info!(
         owner = %owner_upper,
@@ -43,8 +43,8 @@ pub async fn fetch_routines(
 /// Fetches PL/SQL packages owned by `owner`.
 ///
 /// Queries `ALL_OBJECTS` and `ALL_PROCEDURES` in bulk with deterministic `ORDER BY`.
-pub async fn fetch_packages(
-    session: &Session<'_>,
+pub fn fetch_packages(
+    session: &Connection,
     owner: &str,
     package_filter: Option<&[&str]>,
 ) -> anyhow::Result<BTreeMap<ObjectKey, Package>> {
@@ -75,19 +75,14 @@ pub async fn fetch_packages(
 
     sql.push_str("ORDER BY OBJECT_NAME ASC");
 
-    let stmt = session
-        .prepare(&sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_OBJECTS packages query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(&sql, &[("owner", &owner_upper)])
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_OBJECTS packages query: {e}"))?;
 
     let mut packages = BTreeMap::new();
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch package row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch package row: {e}"))?;
         let pkg_owner: String = row.get(0)?;
         let pkg_name: String = row.get(1)?;
         let status: Option<String> = row.get(2).ok();
@@ -103,7 +98,7 @@ pub async fn fetch_packages(
     }
 
     // Attach subprograms from ALL_PROCEDURES
-    attach_package_subprograms(session, &owner_upper, &mut packages).await?;
+    attach_package_subprograms(session, &owner_upper, &mut packages)?;
 
     tracing::info!(
         owner = %owner_upper,
@@ -115,8 +110,8 @@ pub async fn fetch_packages(
 }
 
 /// Fetches PL/SQL source code text from `ALL_SOURCE` with deterministic `ORDER BY LINE ASC`.
-pub async fn fetch_source(
-    session: &Session<'_>,
+pub fn fetch_source(
+    session: &Connection,
     owner: &str,
     name: &str,
     object_type: &str,
@@ -128,19 +123,21 @@ pub async fn fetch_source(
            AND TYPE = :obj_type \
          ORDER BY LINE ASC";
 
-    let stmt = session
-        .prepare(sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_SOURCE query: {e}"))?;
-
-    let rows = stmt
-        .query((owner, name, object_type))
-        .await
+    let rows = session
+        .query_named(
+            sql,
+            &[
+                ("owner", &owner),
+                ("name", &name),
+                ("obj_type", &object_type),
+            ],
+        )
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_SOURCE query: {e}"))?;
 
     let mut source = String::new();
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch ALL_SOURCE row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch ALL_SOURCE row: {e}"))?;
         let line_text: String = row.get(0)?;
         source.push_str(&line_text);
     }
@@ -149,8 +146,8 @@ pub async fn fetch_source(
 }
 
 /// Helper querying `ALL_OBJECTS` for functions and procedures.
-async fn fetch_routine_headers(
-    session: &Session<'_>,
+fn fetch_routine_headers(
+    session: &Connection,
     owner: &str,
     routine_filter: Option<&[&str]>,
 ) -> anyhow::Result<BTreeMap<ObjectKey, Routine>> {
@@ -179,19 +176,14 @@ async fn fetch_routine_headers(
 
     sql.push_str("ORDER BY OBJECT_NAME ASC");
 
-    let stmt = session
-        .prepare(&sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_OBJECTS routines query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(&sql, &[("owner", &owner)])
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_OBJECTS routines query: {e}"))?;
 
     let mut routines = BTreeMap::new();
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch routine row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch routine row: {e}"))?;
         let r_owner: String = row.get(0)?;
         let r_name: String = row.get(1)?;
         let r_type: String = row.get(2)?;
@@ -212,8 +204,8 @@ async fn fetch_routine_headers(
 }
 
 /// Bulk queries `ALL_ARGUMENTS` to attach arguments and function return types.
-async fn attach_routine_parameters(
-    session: &Session<'_>,
+fn attach_routine_parameters(
+    session: &Connection,
     owner: &str,
     routines: &mut BTreeMap<ObjectKey, Routine>,
     routine_filter: Option<&[&str]>,
@@ -246,17 +238,12 @@ async fn attach_routine_parameters(
 
     sql.push_str("ORDER BY OBJECT_NAME ASC, SEQUENCE ASC");
 
-    let stmt = session
-        .prepare(&sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_ARGUMENTS query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(&sql, &[("owner", &owner)])
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_ARGUMENTS query: {e}"))?;
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch ALL_ARGUMENTS row: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch ALL_ARGUMENTS row: {e}"))?;
         let r_owner: String = row.get(0)?;
         let r_name: String = row.get(1)?;
         let arg_name: Option<String> = row.get(2).ok().flatten();
@@ -291,8 +278,8 @@ async fn attach_routine_parameters(
 }
 
 /// Bulk queries `ALL_PROCEDURES` to discover subprograms defined in packages.
-async fn attach_package_subprograms(
-    session: &Session<'_>,
+fn attach_package_subprograms(
+    session: &Connection,
     owner: &str,
     packages: &mut BTreeMap<ObjectKey, Package>,
 ) -> anyhow::Result<()> {
@@ -306,17 +293,12 @@ async fn attach_package_subprograms(
            AND PROCEDURE_NAME IS NOT NULL \
          ORDER BY OBJECT_NAME ASC, PROCEDURE_NAME ASC";
 
-    let stmt = session
-        .prepare(sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare ALL_PROCEDURES query: {e}"))?;
-
-    let rows = stmt
-        .query(&owner)
-        .await
+    let rows = session
+        .query_named(sql, &[("owner", &owner)])
         .map_err(|e| anyhow::anyhow!("failed to execute ALL_PROCEDURES query: {e}"))?;
 
-    while let Some(row) = rows.next().await.map_err(|e| anyhow::anyhow!("failed to fetch package subprogram: {e}"))? {
+    for row_res in rows {
+        let row = row_res.map_err(|e| anyhow::anyhow!("failed to fetch package subprogram: {e}"))?;
         let pkg_owner: String = row.get(0)?;
         let pkg_name: String = row.get(1)?;
         let subprogram: String = row.get(2)?;

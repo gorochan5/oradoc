@@ -34,35 +34,22 @@ pub use tables::fetch_tables;
 pub use triggers::fetch_triggers;
 pub use views::fetch_views;
 
-/// Reads an asynchronous Oracle CLOB into a standard Rust `String`.
-///
-/// Handles zero-length and multi-character LOB buffers safely.
-pub async fn read_clob(clob: &sibyl::CLOB<'_>) -> Result<String, sibyl::Error> {
-    let len = clob.len().await?;
-    if len == 0 {
-        return Ok(String::new());
-    }
-    let mut buffer = String::with_capacity(len);
-    clob.read(0, len, &mut buffer).await?;
-    Ok(buffer)
-}
-
-/// Checks whether a [`sibyl::Error`] represents Oracle error `ORA-31603`
+/// Checks whether an [`oracledb::Error`] represents Oracle error `ORA-31603`
 /// ("object of type ... not found in schema ...").
 #[must_use]
-pub fn is_ora_31603(err: &sibyl::Error) -> bool {
-    match err {
-        sibyl::Error::Oracle(code, msg) => *code == 31603 || msg.contains("31603") || msg.contains("ORA-31603"),
-        sibyl::Error::Interface(msg) => msg.contains("31603") || msg.contains("ORA-31603"),
-        _ => false,
+pub fn is_ora_31603(err: &oracledb::Error) -> bool {
+    if err.db_error_code() == Some(31603) {
+        return true;
     }
+    let msg = err.to_string();
+    msg.contains("31603") || msg.contains("ORA-31603")
 }
 
 /// Checks whether an [`anyhow::Error`] represents Oracle error `ORA-31603`.
 #[must_use]
 pub fn is_anyhow_ora_31603(err: &anyhow::Error) -> bool {
-    if let Some(sibyl_err) = err.downcast_ref::<sibyl::Error>() {
-        return is_ora_31603(sibyl_err);
+    if let Some(ora_err) = err.downcast_ref::<oracledb::Error>() {
+        return is_ora_31603(ora_err);
     }
     let msg = err.to_string();
     msg.contains("31603") || msg.contains("ORA-31603")
@@ -154,13 +141,15 @@ mod tests {
 
     #[test]
     fn test_is_ora_31603() {
-        let err1 = sibyl::Error::Oracle(31603, "ORA-31603: object not found".to_string());
-        assert!(is_ora_31603(&err1));
+        let non_31603 = oracledb::Config::default()
+            .set_connect_string("(INVALID)")
+            .unwrap_err();
+        assert!(!is_ora_31603(&non_31603));
 
-        let err2 = sibyl::Error::Oracle(942, "ORA-00942: table or view does not exist".to_string());
-        assert!(!is_ora_31603(&err2));
+        let anyhow_31603 = anyhow::anyhow!("Failed: ORA-31603: object FOO not found");
+        assert!(is_anyhow_ora_31603(&anyhow_31603));
 
-        let anyhow_err = anyhow::anyhow!("Failed: ORA-31603: object FOO not found");
-        assert!(is_anyhow_ora_31603(&anyhow_err));
+        let anyhow_942 = anyhow::anyhow!("Failed: ORA-00942: table or view does not exist");
+        assert!(!is_anyhow_ora_31603(&anyhow_942));
     }
 }

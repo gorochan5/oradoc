@@ -5,9 +5,9 @@
 //! Extracts package specification and package body independently, gracefully catching `ORA-31603`
 //! when a package has no body.
 
-use sibyl::{CLOB, Session};
+use oracledb::Connection;
 
-use super::{is_anyhow_ora_31603, is_ora_31603, read_clob};
+use super::{is_anyhow_ora_31603, is_ora_31603};
 use crate::model::ObjectType;
 
 /// Transform parameters configuration for `DBMS_METADATA.SESSION_TRANSFORM`.
@@ -40,13 +40,13 @@ impl Default for TransformConfig {
 /// Configures Oracle session transforms on `DBMS_METADATA.SESSION_TRANSFORM`.
 ///
 /// Ensures deterministic, pretty-printed, terminated DDL without platform-dependent storage attributes.
-pub async fn setup_session_transforms(session: &Session<'_>) -> anyhow::Result<()> {
-    setup_session_transforms_with(session, TransformConfig::default()).await
+pub fn setup_session_transforms(session: &Connection) -> anyhow::Result<()> {
+    setup_session_transforms_with(session, TransformConfig::default())
 }
 
 /// Configures Oracle session transforms using explicit options.
-pub async fn setup_session_transforms_with(
-    session: &Session<'_>,
+pub fn setup_session_transforms_with(
+    session: &Connection,
     config: TransformConfig,
 ) -> anyhow::Result<()> {
     let sql_terminator_str = if config.sql_terminator { "TRUE" } else { "FALSE" };
@@ -65,13 +65,8 @@ pub async fn setup_session_transforms_with(
          END;"
     );
 
-    let stmt = session
-        .prepare(&plsql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare DBMS_METADATA session transform setup: {e}"))?;
-
-    stmt.execute(())
-        .await
+    session
+        .execute(&plsql, &[])
         .map_err(|e| anyhow::anyhow!("failed to execute DBMS_METADATA session transform setup: {e}"))?;
 
     tracing::debug!("DBMS_METADATA session transforms configured successfully.");
@@ -81,35 +76,35 @@ pub async fn setup_session_transforms_with(
 /// Extracts raw Oracle DDL for a schema object using `DBMS_METADATA.GET_DDL`.
 ///
 /// Returns `Ok(Some(ddl))` on success, or `Ok(None)` if the object does not exist (`ORA-31603`).
-pub async fn fetch_object_ddl(
-    session: &Session<'_>,
+pub fn fetch_object_ddl(
+    session: &Connection,
     object_type: ObjectType,
     owner: &str,
     name: &str,
 ) -> anyhow::Result<Option<String>> {
     let ddl_type = object_type.ddl_type_name();
-    execute_get_ddl(session, ddl_type, name, owner).await
+    execute_get_ddl(session, ddl_type, name, owner)
 }
 
 /// Extracts package specification DDL using `DBMS_METADATA.GET_DDL('PACKAGE_SPEC', ...)`.
-pub async fn fetch_package_spec_ddl(
-    session: &Session<'_>,
+pub fn fetch_package_spec_ddl(
+    session: &Connection,
     owner: &str,
     name: &str,
 ) -> anyhow::Result<Option<String>> {
-    execute_get_ddl(session, "PACKAGE_SPEC", name, owner).await
+    execute_get_ddl(session, "PACKAGE_SPEC", name, owner)
 }
 
 /// Extracts package body DDL using `DBMS_METADATA.GET_DDL('PACKAGE_BODY', ...)`.
 ///
 /// **Crucial Requirement**: Gracefully catches `ORA-31603` for packages without bodies
 /// and returns `Ok(None)` without error propagation.
-pub async fn fetch_package_body_ddl(
-    session: &Session<'_>,
+pub fn fetch_package_body_ddl(
+    session: &Connection,
     owner: &str,
     name: &str,
 ) -> anyhow::Result<Option<String>> {
-    match execute_get_ddl(session, "PACKAGE_BODY", name, owner).await {
+    match execute_get_ddl(session, "PACKAGE_BODY", name, owner) {
         Ok(res) => Ok(res),
         Err(e) => {
             if is_anyhow_ora_31603(&e) {
@@ -129,36 +124,31 @@ pub async fn fetch_package_body_ddl(
 /// Extracts dependent DDL (e.g. `CONSTRAINT`, `COMMENT`, `INDEX`) using `DBMS_METADATA.GET_DEPENDENT_DDL`.
 ///
 /// Gracefully returns `Ok(None)` when no dependent objects of the specified type are found (`ORA-31603`).
-pub async fn fetch_dependent_ddl(
-    session: &Session<'_>,
+pub fn fetch_dependent_ddl(
+    session: &Connection,
     item_type: &str,
     base_object_name: &str,
     base_object_owner: &str,
 ) -> anyhow::Result<Option<String>> {
     let query_sql = "SELECT DBMS_METADATA.GET_DEPENDENT_DDL(:item_type, :base_name, :base_owner) FROM DUAL";
 
-    let stmt = session
-        .prepare(query_sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare GET_DEPENDENT_DDL query: {e}"))?;
-
-    let res = stmt
-        .query_single((item_type, base_object_name, base_object_owner))
-        .await;
+    let res = session.query_row_named(
+        query_sql,
+        &[
+            ("item_type", &item_type),
+            ("base_name", &base_object_name),
+            ("base_owner", &base_object_owner),
+        ],
+    );
 
     match res {
-        Ok(Some(row)) => {
-            let clob: Option<CLOB> = row.get(0).ok().flatten();
-            if let Some(c) = clob {
-                let ddl_text = read_clob(&c)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("failed to read dependent DDL CLOB: {e}"))?;
-                Ok(Some(clean_ddl(&ddl_text)))
-            } else {
-                Ok(None)
-            }
+        Ok(row) => {
+            let ddl_text: Option<String> = row
+                .get(0)
+                .map_err(|e| anyhow::anyhow!("failed to read dependent DDL CLOB: {e}"))?;
+            Ok(ddl_text.map(|t| clean_ddl(&t)))
         }
-        Ok(None) => Ok(None),
+        Err(e) if *e.kind() == oracledb::ErrorKind::NoDataFound => Ok(None),
         Err(e) => {
             if is_ora_31603(&e) {
                 tracing::debug!(
@@ -175,8 +165,8 @@ pub async fn fetch_dependent_ddl(
 }
 
 /// Internal execution helper for `DBMS_METADATA.GET_DDL(:type, :name, :owner)`.
-async fn execute_get_ddl(
-    session: &Session<'_>,
+fn execute_get_ddl(
+    session: &Connection,
     ddl_type: &str,
     name: &str,
     owner: &str,
@@ -186,28 +176,25 @@ async fn execute_get_ddl(
 
     let query_sql = "SELECT DBMS_METADATA.GET_DDL(:obj_type, :name, :owner) FROM DUAL";
 
-    let stmt = session
-        .prepare(query_sql)
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to prepare GET_DDL query for {ddl_type} {owner_upper}.{name_upper}: {e}"))?;
-
-    let res = stmt
-        .query_single((ddl_type, name_upper.as_str(), owner_upper.as_str()))
-        .await;
+    let res = session.query_row_named(
+        query_sql,
+        &[
+            ("obj_type", &ddl_type),
+            ("name", &name_upper),
+            ("owner", &owner_upper),
+        ],
+    );
 
     match res {
-        Ok(Some(row)) => {
-            let clob: Option<CLOB> = row.get(0).ok().flatten();
-            if let Some(c) = clob {
-                let ddl_text = read_clob(&c)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("failed to read DDL CLOB for {ddl_type} {owner_upper}.{name_upper}: {e}"))?;
-                Ok(Some(clean_ddl(&ddl_text)))
-            } else {
-                Ok(None)
-            }
+        Ok(row) => {
+            let ddl_text: Option<String> = row.get(0).map_err(|e| {
+                anyhow::anyhow!(
+                    "failed to read DDL CLOB for {ddl_type} {owner_upper}.{name_upper}: {e}"
+                )
+            })?;
+            Ok(ddl_text.map(|t| clean_ddl(&t)))
         }
-        Ok(None) => Ok(None),
+        Err(e) if *e.kind() == oracledb::ErrorKind::NoDataFound => Ok(None),
         Err(e) => {
             if is_ora_31603(&e) {
                 tracing::debug!(
@@ -218,7 +205,9 @@ async fn execute_get_ddl(
                 );
                 Ok(None)
             } else {
-                Err(anyhow::anyhow!("failed to execute GET_DDL for {ddl_type} {owner_upper}.{name_upper}: {e}"))
+                Err(anyhow::anyhow!(
+                    "failed to execute GET_DDL for {ddl_type} {owner_upper}.{name_upper}: {e}"
+                ))
             }
         }
     }

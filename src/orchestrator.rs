@@ -27,6 +27,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::accounting::{ExitCode, ExtractionSummary, ObjectError};
@@ -191,7 +192,7 @@ async fn handle_check_connection(args: &CliArgs) -> ExitCode {
         }
     };
 
-    if let Err(err) = db::init_pool(&pool_cfg).await {
+    if let Err(err) = db::init_pool(&pool_cfg) {
         eprintln!("Failed to initialize Oracle session pool: {err}");
         return ExitCode::FatalInitFailure;
     }
@@ -354,7 +355,7 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
         }
     };
 
-    if let Err(err) = db::init_pool(&pool_cfg).await {
+    if let Err(err) = db::init_pool(&pool_cfg) {
         pool_spinner.finish_and_clear();
         tracing::error!("Fatal Error (Stage 3): failed to initialize Oracle session pool: {err}");
         eprintln!("Fatal Error (Stage 3): failed to initialize Oracle session pool: {err}");
@@ -369,7 +370,7 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
     // -------------------------------------------------------------------------
     let disc_spinner = presenter.stage("Discovering schema objects from ALL_OBJECTS...");
     let discovery_session = match db::acquire_session().await {
-        Ok(s) => s,
+        Ok(s) => Arc::new(s),
         Err(err) => {
             disc_spinner.finish_and_clear();
             tracing::error!(
@@ -380,16 +381,30 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
         }
     };
 
-    let discovered =
-        match repository::discover_objects(&discovery_session, &owner, &config.extraction).await {
-            Ok(objs) => objs,
-            Err(err) => {
+    let discovered = {
+        let sess = Arc::clone(&discovery_session);
+        let owner_cloned = owner.clone();
+        let extraction_cfg = config.extraction;
+        match tokio::task::spawn_blocking(move || {
+            repository::discover_objects(&sess, &owner_cloned, &extraction_cfg)
+        })
+        .await
+        {
+            Ok(Ok(objs)) => objs,
+            Ok(Err(err)) => {
                 disc_spinner.finish_and_clear();
                 tracing::error!("Fatal Error (Stage 4): object discovery query failed: {err}");
                 eprintln!("Fatal Error (Stage 4): object discovery query failed: {err}");
                 return (summary, ExitCode::FatalInitFailure);
             }
-        };
+            Err(join_err) => {
+                disc_spinner.finish_and_clear();
+                tracing::error!("Fatal Error (Stage 4): object discovery task failed: {join_err}");
+                eprintln!("Fatal Error (Stage 4): object discovery task failed: {join_err}");
+                return (summary, ExitCode::FatalInitFailure);
+            }
+        }
+    };
     disc_spinner.finish_with_message(format!("Discovered {} objects", discovered.len()));
 
     // -------------------------------------------------------------------------
@@ -420,7 +435,7 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
     let mut synonym_names = Vec::new();
 
     for job in &accepted_jobs {
-        let name = job.object.key.name.as_str();
+        let name = job.object.key.name.clone();
         match job.object.object_type {
             ObjectType::Table => table_names.push(name),
             ObjectType::View => view_names.push(name),
@@ -450,14 +465,22 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
     // 8a. Tables & Constraints
     if config.extraction.get_tables && !table_names.is_empty() {
         let sp = presenter.stage("Fetching tables metadata...");
-        match repository::fetch_tables(&discovery_session, &owner, Some(&table_names)).await {
-            Ok(mut tables) => {
-                if let Ok(cons) =
-                    repository::fetch_constraints(&discovery_session, &owner, Some(&table_names))
-                        .await
-                {
-                    attach_constraints_to_tables(&mut tables, cons);
-                }
+        let sess = Arc::clone(&discovery_session);
+        let owner_cloned = owner.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            let refs: Vec<&str> = table_names.iter().map(String::as_str).collect();
+            let mut tables = repository::fetch_tables(&sess, &owner_cloned, Some(&refs))?;
+            if let Ok(cons) = repository::fetch_constraints(&sess, &owner_cloned, Some(&refs)) {
+                attach_constraints_to_tables(&mut tables, cons);
+            }
+            Ok::<_, anyhow::Error>(tables)
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("tables metadata task failed: {e}"))
+        .and_then(|r| r);
+
+        match res {
+            Ok(tables) => {
                 schema_model.tables = tables;
                 sp.finish_with_message("Tables metadata fetched");
             }
@@ -478,7 +501,17 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
     // 8b. Views
     if config.extraction.get_views && !view_names.is_empty() {
         let sp = presenter.stage("Fetching views metadata...");
-        match repository::fetch_views(&discovery_session, &owner, Some(&view_names)).await {
+        let sess = Arc::clone(&discovery_session);
+        let owner_cloned = owner.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            let refs: Vec<&str> = view_names.iter().map(String::as_str).collect();
+            repository::fetch_views(&sess, &owner_cloned, Some(&refs))
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("views metadata task failed: {e}"))
+        .and_then(|r| r);
+
+        match res {
             Ok(views) => {
                 schema_model.views = views;
                 sp.finish_with_message("Views metadata fetched");
@@ -502,7 +535,17 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
         && !routine_names.is_empty()
     {
         let sp = presenter.stage("Fetching routines metadata...");
-        match repository::fetch_routines(&discovery_session, &owner, Some(&routine_names)).await {
+        let sess = Arc::clone(&discovery_session);
+        let owner_cloned = owner.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            let refs: Vec<&str> = routine_names.iter().map(String::as_str).collect();
+            repository::fetch_routines(&sess, &owner_cloned, Some(&refs))
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("routines metadata task failed: {e}"))
+        .and_then(|r| r);
+
+        match res {
             Ok(routines) => {
                 schema_model.routines = routines;
                 sp.finish_with_message("Routines metadata fetched");
@@ -524,7 +567,17 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
     // 8d. Packages
     if config.extraction.get_packages && !package_names.is_empty() {
         let sp = presenter.stage("Fetching packages metadata...");
-        match repository::fetch_packages(&discovery_session, &owner, Some(&package_names)).await {
+        let sess = Arc::clone(&discovery_session);
+        let owner_cloned = owner.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            let refs: Vec<&str> = package_names.iter().map(String::as_str).collect();
+            repository::fetch_packages(&sess, &owner_cloned, Some(&refs))
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("packages metadata task failed: {e}"))
+        .and_then(|r| r);
+
+        match res {
             Ok(pkgs) => {
                 schema_model.packages = pkgs;
                 sp.finish_with_message("Packages metadata fetched");
@@ -546,7 +599,17 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
     // 8e. Indexes
     if config.extraction.get_indexes && !index_names.is_empty() {
         let sp = presenter.stage("Fetching indexes metadata...");
-        match repository::fetch_indexes(&discovery_session, &owner, Some(&index_names)).await {
+        let sess = Arc::clone(&discovery_session);
+        let owner_cloned = owner.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            let refs: Vec<&str> = index_names.iter().map(String::as_str).collect();
+            repository::fetch_indexes(&sess, &owner_cloned, Some(&refs))
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("indexes metadata task failed: {e}"))
+        .and_then(|r| r);
+
+        match res {
             Ok(idxs) => {
                 schema_model.indexes = idxs;
                 sp.finish_with_message("Indexes metadata fetched");
@@ -568,7 +631,17 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
     // 8f. Triggers
     if config.extraction.get_triggers && !trigger_names.is_empty() {
         let sp = presenter.stage("Fetching triggers metadata...");
-        match repository::fetch_triggers(&discovery_session, &owner, Some(&trigger_names)).await {
+        let sess = Arc::clone(&discovery_session);
+        let owner_cloned = owner.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            let refs: Vec<&str> = trigger_names.iter().map(String::as_str).collect();
+            repository::fetch_triggers(&sess, &owner_cloned, Some(&refs))
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("triggers metadata task failed: {e}"))
+        .and_then(|r| r);
+
+        match res {
             Ok(trgs) => {
                 schema_model.triggers = trgs;
                 sp.finish_with_message("Triggers metadata fetched");
@@ -590,9 +663,17 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
     // 8g. Synonyms
     if config.extraction.get_synonyms && !synonym_names.is_empty() {
         let sp = presenter.stage("Fetching synonyms metadata...");
-        match repository::fetch_synonyms(&discovery_session, &owner, false, Some(&synonym_names))
-            .await
-        {
+        let sess = Arc::clone(&discovery_session);
+        let owner_cloned = owner.clone();
+        let res = tokio::task::spawn_blocking(move || {
+            let refs: Vec<&str> = synonym_names.iter().map(String::as_str).collect();
+            repository::fetch_synonyms(&sess, &owner_cloned, false, Some(&refs))
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("synonyms metadata task failed: {e}"))
+        .and_then(|r| r);
+
+        match res {
             Ok(syns) => {
                 schema_model.synonyms = syns;
                 sp.finish_with_message("Synonyms metadata fetched");
@@ -613,7 +694,17 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
 
     // 8h. Structural Dependencies
     let sp_deps = presenter.stage("Fetching dependencies...");
-    if let Ok(deps) = repository::fetch_dependencies(&discovery_session, &owner, None).await {
+    let deps_res = {
+        let sess = Arc::clone(&discovery_session);
+        let owner_cloned = owner.clone();
+        tokio::task::spawn_blocking(move || {
+            repository::fetch_dependencies(&sess, &owner_cloned, None)
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("dependencies metadata task failed: {e}"))
+        .and_then(|r| r)
+    };
+    if let Ok(deps) = deps_res {
         attach_dependencies_to_all(
             &mut schema_model.tables,
             &mut schema_model.views,
@@ -649,25 +740,36 @@ pub async fn run_pipeline(args: &CliArgs) -> (ExtractionSummary, ExitCode) {
 
             let ddl_outcome: anyhow::Result<DdlResult> = async {
                 let session = db::acquire_session().await?;
-                let _ = repository::setup_session_transforms(&session).await;
+                tokio::task::spawn_blocking(move || {
+                    let _ = repository::setup_session_transforms(&session);
 
-                match obj_type {
-                    ObjectType::Package => {
-                        let spec =
-                            repository::fetch_package_spec_ddl(&session, &key.owner, &key.name)
-                                .await?;
-                        let body =
-                            repository::fetch_package_body_ddl(&session, &key.owner, &key.name)
-                                .await?;
-                        Ok(DdlResult::Package { spec, body })
+                    match obj_type {
+                        ObjectType::Package => {
+                            let spec = repository::fetch_package_spec_ddl(
+                                &session,
+                                &key.owner,
+                                &key.name,
+                            )?;
+                            let body = repository::fetch_package_body_ddl(
+                                &session,
+                                &key.owner,
+                                &key.name,
+                            )?;
+                            Ok(DdlResult::Package { spec, body })
+                        }
+                        _ => {
+                            let ddl = repository::fetch_object_ddl(
+                                &session,
+                                obj_type,
+                                &key.owner,
+                                &key.name,
+                            )?;
+                            Ok(DdlResult::Single(ddl))
+                        }
                     }
-                    _ => {
-                        let ddl =
-                            repository::fetch_object_ddl(&session, obj_type, &key.owner, &key.name)
-                                .await?;
-                        Ok(DdlResult::Single(ddl))
-                    }
-                }
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("DDL extraction task panicked or was cancelled: {e}"))?
             }
             .await;
 
