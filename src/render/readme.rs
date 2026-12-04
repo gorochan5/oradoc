@@ -187,8 +187,8 @@ mod tests {
 
         // Deterministic sorting check: INVENTORY_LEDGER before PRODUCTS
         let pos_ledger = rendered.find("- [INVENTORY_LEDGER](tables/INVENTORY_LEDGER/table.md)").unwrap();
-        let pos_prods = rendered.find("- [PRODUCTS](tables/PRODUCTS/table.md)").unwrap();
-        assert!(pos_ledger < pos_prods);
+        let pos_products = rendered.find("- [PRODUCTS](tables/PRODUCTS/table.md)").unwrap();
+        assert!(pos_ledger < pos_products);
 
         // Relative links check
         assert!(rendered.contains("- [V_INVENTORY_SUMMARY](views/V_INVENTORY_SUMMARY/view.md)"));

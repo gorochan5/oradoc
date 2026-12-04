@@ -1053,17 +1053,17 @@ mod tests {
         model.tables.insert(ledger_key.clone(), ledger);
 
         // Table PRODUCTS
-        let prods_key = ObjectKey::new("MY_SCHEMA", "PRODUCTS");
-        let mut prods = Table::new(prods_key.clone());
-        prods.comment = None; // Empty description test!
-        prods.ddl = Some("CREATE TABLE MY_SCHEMA.PRODUCTS (PRODUCT_CODE VARCHAR2(50));".to_string());
-        prods.add_column(Column::new("PRODUCT_CODE", "VARCHAR2(50)", false, 1));
-        model.tables.insert(prods_key.clone(), prods);
+        let products_key = ObjectKey::new("MY_SCHEMA", "PRODUCTS");
+        let mut products = Table::new(products_key.clone());
+        products.comment = None; // Empty description test!
+        products.ddl = Some("CREATE TABLE MY_SCHEMA.PRODUCTS (PRODUCT_CODE VARCHAR2(50));".to_string());
+        products.add_column(Column::new("PRODUCT_CODE", "VARCHAR2(50)", false, 1));
+        model.tables.insert(products_key.clone(), products);
 
         // Relationship INVENTORY_LEDGER -> PRODUCTS
         let rel = ModelRelationship::foreign_key(
             ledger_key.clone(),
-            prods_key.clone(),
+            products_key.clone(),
             vec!["PRODUCT_CODE".to_string()],
             vec!["PRODUCT_CODE".to_string()],
             Some("FK_LEDGER_PRODUCT".to_string()),
@@ -1137,14 +1137,14 @@ mod tests {
         assert!(ledger_md.contains("- [PRODUCTS](./relationships/PRODUCTS.md) (Foreign key)"));
 
         // Verify PRODUCTS table.md has empty description (no business inference)
-        let prods_md = files
+        let products_md = files
             .iter()
             .find(|(p, _)| p == &PathBuf::from("tables/PRODUCTS/table.md"))
             .unwrap()
             .1
             .as_str();
 
-        assert!(prods_md.contains("## Description\n\n## Columns"));
+        assert!(products_md.contains("## Description\n\n## Columns"));
 
         // Verify relationship document format (FRD §9)
         let rel_md = files

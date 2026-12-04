@@ -213,49 +213,49 @@ impl MockErpSchemaBuilder {
 
     /// Appends the `INVENTORY_LEDGER` inventory movements fact table.
     #[must_use]
-    pub fn with_table_ledger(mut self) -> Self {
+    pub fn with_table_inventory_ledger(mut self) -> Self {
         let key = ObjectKey::new(&self.owner, "INVENTORY_LEDGER");
         let mut table = Table::new(key.clone());
-        table.comment = Some("Tabela de fatos de movimentacao de estoque fisico e financeiro (Ledger analitico).".to_string());
+        table.comment = Some("Fact table for physical and financial inventory movements (analytical ledger).".to_string());
         table.tablespace_name = Some("APP_DATA".to_string());
 
         // Columns
         table.add_column(
             Column::new("LEDGER_ID", "NUMBER(19,0)", false, 1)
-                .with_comment("Chave primaria sequencial da movimentacao de estoque"),
+                .with_comment("Sequential primary key of the inventory movement"),
         );
         table.add_column(
             Column::new("PRODUCT_CODE", "VARCHAR2(50)", false, 2)
-                .with_comment("Codigo identificador do produto referenciado na tabela PRODUCTS"),
+                .with_comment("Product identifier referencing the PRODUCTS table"),
         );
         table.add_column(
-            Column::new("DT_MOVIMENTO", "DATE", false, 3)
+            Column::new("MOVEMENT_DATE", "DATE", false, 3)
                 .with_default("SYSDATE")
-                .with_comment("Data e hora do lancamento da movimentacao no Ledger"),
+                .with_comment("Timestamp when the inventory movement was recorded"),
         );
         table.add_column(
-            Column::new("TIPO_MOV", "VARCHAR2(1)", false, 4)
-                .with_comment("Tipo de movimento: E (Entrada) ou S (Saida)"),
+            Column::new("MOVEMENT_TYPE", "VARCHAR2(1)", false, 4)
+                .with_comment("Movement type: E (Entry/Inbound) or S (Exit/Outbound)"),
         );
         table.add_column(
-            Column::new("QTD", "NUMBER(14,4)", false, 5)
-                .with_comment("Quantidade movimentada fisica do item"),
+            Column::new("QUANTITY", "NUMBER(14,4)", false, 5)
+                .with_comment("Physical quantity moved for the item"),
         );
         table.add_column(
-            Column::new("VALOR_UNIT", "NUMBER(14,4)", false, 6)
-                .with_comment("Custo unitario de aquisicao ou venda"),
+            Column::new("UNIT_COST", "NUMBER(14,4)", false, 6)
+                .with_comment("Unit acquisition or sale cost"),
         );
         table.add_column(
-            Column::new("VALOR_TOTAL", "NUMBER(18,2)", false, 7)
-                .with_comment("Valor financeiro total do lancamento"),
+            Column::new("TOTAL_AMOUNT", "NUMBER(18,2)", false, 7)
+                .with_comment("Total financial amount of the entry"),
         );
         table.add_column(
-            Column::new("NUM_DOC", "VARCHAR2(30)", true, 8)
-                .with_comment("Numero do documento fiscal ou pedido de origem"),
+            Column::new("DOC_NUMBER", "VARCHAR2(30)", true, 8)
+                .with_comment("Source fiscal document or order number"),
         );
         table.add_column(
-            Column::new("CODUSUARIO", "VARCHAR2(30)", false, 9)
-                .with_comment("Identificador do operador responsavel pela transacao"),
+            Column::new("CREATED_BY", "VARCHAR2(30)", false, 9)
+                .with_comment("Identifier of the operator responsible for the transaction"),
         );
 
         // Constraints
@@ -271,12 +271,12 @@ impl MockErpSchemaBuilder {
         ));
         table.add_constraint(Constraint::check(
             "CK_LEDGER_MOV_TYPE",
-            "TIPO_MOV IN ('E', 'S')",
+            "MOVEMENT_TYPE IN ('E', 'S')",
         ));
-        table.add_constraint(Constraint::check("CK_LEDGER_QTY", "QTD > 0"));
+        table.add_constraint(Constraint::check("CK_LEDGER_QTY", "QUANTITY > 0"));
 
         table.ddl = Some(format!(
-            "CREATE TABLE \"{}\".\"INVENTORY_LEDGER\" (\n    \"LEDGER_ID\" NUMBER(19,0) NOT NULL,\n    \"PRODUCT_CODE\" VARCHAR2(50) NOT NULL,\n    \"DT_MOVIMENTO\" DATE DEFAULT SYSDATE NOT NULL,\n    \"TIPO_MOV\" VARCHAR2(1) NOT NULL,\n    \"QTD\" NUMBER(14,4) NOT NULL,\n    \"VALOR_UNIT\" NUMBER(14,4) NOT NULL,\n    \"VALOR_TOTAL\" NUMBER(18,2) NOT NULL,\n    \"NUM_DOC\" VARCHAR2(30),\n    \"CODUSUARIO\" VARCHAR2(30) NOT NULL,\n    CONSTRAINT \"PK_INVENTORY_LEDGER\" PRIMARY KEY (\"LEDGER_ID\"),\n    CONSTRAINT \"FK_LEDGER_PRODUCT\" FOREIGN KEY (\"PRODUCT_CODE\") REFERENCES \"{}\".\"PRODUCTS\" (\"PRODUCT_CODE\"),\n    CONSTRAINT \"CK_LEDGER_MOV_TYPE\" CHECK (TIPO_MOV IN ('E', 'S')),\n    CONSTRAINT \"CK_LEDGER_QTY\" CHECK (QTD > 0)\n) TABLESPACE \"APP_DATA\";",
+            "CREATE TABLE \"{}\".\"INVENTORY_LEDGER\" (\n    \"LEDGER_ID\" NUMBER(19,0) NOT NULL,\n    \"PRODUCT_CODE\" VARCHAR2(50) NOT NULL,\n    \"MOVEMENT_DATE\" DATE DEFAULT SYSDATE NOT NULL,\n    \"MOVEMENT_TYPE\" VARCHAR2(1) NOT NULL,\n    \"QUANTITY\" NUMBER(14,4) NOT NULL,\n    \"UNIT_COST\" NUMBER(14,4) NOT NULL,\n    \"TOTAL_AMOUNT\" NUMBER(18,2) NOT NULL,\n    \"DOC_NUMBER\" VARCHAR2(30),\n    \"CREATED_BY\" VARCHAR2(30) NOT NULL,\n    CONSTRAINT \"PK_INVENTORY_LEDGER\" PRIMARY KEY (\"LEDGER_ID\"),\n    CONSTRAINT \"FK_LEDGER_PRODUCT\" FOREIGN KEY (\"PRODUCT_CODE\") REFERENCES \"{}\".\"PRODUCTS\" (\"PRODUCT_CODE\"),\n    CONSTRAINT \"CK_LEDGER_MOV_TYPE\" CHECK (MOVEMENT_TYPE IN ('E', 'S')),\n    CONSTRAINT \"CK_LEDGER_QTY\" CHECK (QUANTITY > 0)\n) TABLESPACE \"APP_DATA\";",
             self.owner, self.owner
         ));
 
@@ -286,43 +286,43 @@ impl MockErpSchemaBuilder {
 
     /// Appends the `PRODUCTS` products dimension table.
     #[must_use]
-    pub fn with_table_prods(mut self) -> Self {
+    pub fn with_table_products(mut self) -> Self {
         let key = ObjectKey::new(&self.owner, "PRODUCTS");
         let mut table = Table::new(key.clone());
-        table.comment = Some("Cadastro mestre de itens, insumos e produtos acabados do catalogo ERP.".to_string());
+        table.comment = Some("Master catalog of items, raw materials, and finished goods.".to_string());
         table.tablespace_name = Some("APP_DATA".to_string());
 
         // Columns
         table.add_column(
             Column::new("PRODUCT_CODE", "VARCHAR2(50)", false, 1)
-                .with_comment("Codigo identificador unico SKU do produto"),
+                .with_comment("Unique SKU identifier of the product"),
         );
         table.add_column(
-            Column::new("DESCRICAO", "VARCHAR2(200)", false, 2)
-                .with_comment("Descricao comercial e tecnica detalhada do item"),
+            Column::new("DESCRIPTION", "VARCHAR2(200)", false, 2)
+                .with_comment("Detailed commercial and technical description of the item"),
         );
         table.add_column(
-            Column::new("UNIDADE", "VARCHAR2(6)", false, 3)
+            Column::new("UNIT_OF_MEASURE", "VARCHAR2(6)", false, 3)
                 .with_default("'UN'")
-                .with_comment("Unidade de medida padrao (UN, KG, CX, LT)"),
+                .with_comment("Default unit of measure (UN, KG, BX, LT)"),
         );
         table.add_column(
-            Column::new("PRECO_CUSTO", "NUMBER(14,4)", false, 4)
-                .with_comment("Custo medio de reposicao do produto"),
+            Column::new("UNIT_COST", "NUMBER(14,4)", false, 4)
+                .with_comment("Average replacement cost of the product"),
         );
         table.add_column(
-            Column::new("PRECO_VENDA", "NUMBER(14,4)", false, 5)
-                .with_comment("Preco sugerido de venda no catalogo"),
+            Column::new("LIST_PRICE", "NUMBER(14,4)", false, 5)
+                .with_comment("Suggested catalog selling price"),
         );
         table.add_column(
-            Column::new("ESTOQUE_MINIMO", "NUMBER(14,4)", true, 6)
+            Column::new("MIN_STOCK", "NUMBER(14,4)", true, 6)
                 .with_default("0")
-                .with_comment("Nivel minimo de estoque para ressuprimento automatico"),
+                .with_comment("Minimum stock threshold for automatic replenishment"),
         );
         table.add_column(
-            Column::new("ATIVO", "VARCHAR2(1)", false, 7)
+            Column::new("IS_ACTIVE", "VARCHAR2(1)", false, 7)
                 .with_default("'S'")
-                .with_comment("Flag de ativacao do produto no ERP: S (Sim), N (Nao)"),
+                .with_comment("Active status flag: S (Yes), N (No)"),
         );
 
         // Constraints
@@ -330,10 +330,10 @@ impl MockErpSchemaBuilder {
             "PK_PRODUCTS",
             vec!["PRODUCT_CODE".to_string()],
         ));
-        table.add_constraint(Constraint::check("CK_PRODUCTS_ACTIVE", "ATIVO IN ('S', 'N')"));
+        table.add_constraint(Constraint::check("CK_PRODUCTS_ACTIVE", "IS_ACTIVE IN ('S', 'N')"));
 
         table.ddl = Some(format!(
-            "CREATE TABLE \"{}\".\"PRODUCTS\" (\n    \"PRODUCT_CODE\" VARCHAR2(50) NOT NULL,\n    \"DESCRICAO\" VARCHAR2(200) NOT NULL,\n    \"UNIDADE\" VARCHAR2(6) DEFAULT 'UN' NOT NULL,\n    \"PRECO_CUSTO\" NUMBER(14,4) NOT NULL,\n    \"PRECO_VENDA\" NUMBER(14,4) NOT NULL,\n    \"ESTOQUE_MINIMO\" NUMBER(14,4) DEFAULT 0,\n    \"ATIVO\" VARCHAR2(1) DEFAULT 'S' NOT NULL,\n    CONSTRAINT \"PK_PRODUCTS\" PRIMARY KEY (\"PRODUCT_CODE\"),\n    CONSTRAINT \"CK_PRODUCTS_ACTIVE\" CHECK (ATIVO IN ('S', 'N'))\n) TABLESPACE \"APP_DATA\";",
+            "CREATE TABLE \"{}\".\"PRODUCTS\" (\n    \"PRODUCT_CODE\" VARCHAR2(50) NOT NULL,\n    \"DESCRIPTION\" VARCHAR2(200) NOT NULL,\n    \"UNIT_OF_MEASURE\" VARCHAR2(6) DEFAULT 'UN' NOT NULL,\n    \"UNIT_COST\" NUMBER(14,4) NOT NULL,\n    \"LIST_PRICE\" NUMBER(14,4) NOT NULL,\n    \"MIN_STOCK\" NUMBER(14,4) DEFAULT 0,\n    \"IS_ACTIVE\" VARCHAR2(1) DEFAULT 'S' NOT NULL,\n    CONSTRAINT \"PK_PRODUCTS\" PRIMARY KEY (\"PRODUCT_CODE\"),\n    CONSTRAINT \"CK_PRODUCTS_ACTIVE\" CHECK (IS_ACTIVE IN ('S', 'N'))\n) TABLESPACE \"APP_DATA\";",
             self.owner
         ));
 
@@ -343,26 +343,26 @@ impl MockErpSchemaBuilder {
 
     /// Appends the `V_INVENTORY_SUMMARY` analytical view.
     #[must_use]
-    pub fn with_view_nx_ledger(mut self) -> Self {
+    pub fn with_view_inventory_summary(mut self) -> Self {
         let key = ObjectKey::new(&self.owner, "V_INVENTORY_SUMMARY");
         let mut view = Table::view(key.clone());
-        view.comment = Some("Visao analitica integrada dos lancamentos de Ledger com descricao de produtos.".to_string());
+        view.comment = Some("Integrated analytical view joining inventory ledger entries with product descriptions.".to_string());
 
         view.add_column(Column::new("LEDGER_ID", "NUMBER(19,0)", false, 1));
-        view.add_column(Column::new("DT_MOVIMENTO", "DATE", false, 2));
+        view.add_column(Column::new("MOVEMENT_DATE", "DATE", false, 2));
         view.add_column(Column::new("PRODUCT_CODE", "VARCHAR2(50)", false, 3));
-        view.add_column(Column::new("DESCRICAO_PROD", "VARCHAR2(200)", false, 4));
-        view.add_column(Column::new("UNIDADE", "VARCHAR2(6)", false, 5));
-        view.add_column(Column::new("TIPO_MOV", "VARCHAR2(1)", false, 6));
-        view.add_column(Column::new("QTD", "NUMBER(14,4)", false, 7));
-        view.add_column(Column::new("VALOR_UNIT", "NUMBER(14,4)", false, 8));
-        view.add_column(Column::new("VALOR_TOTAL", "NUMBER(18,2)", false, 9));
+        view.add_column(Column::new("PRODUCT_DESCRIPTION", "VARCHAR2(200)", false, 4));
+        view.add_column(Column::new("UNIT_OF_MEASURE", "VARCHAR2(6)", false, 5));
+        view.add_column(Column::new("MOVEMENT_TYPE", "VARCHAR2(1)", false, 6));
+        view.add_column(Column::new("QUANTITY", "NUMBER(14,4)", false, 7));
+        view.add_column(Column::new("UNIT_COST", "NUMBER(14,4)", false, 8));
+        view.add_column(Column::new("TOTAL_AMOUNT", "NUMBER(18,2)", false, 9));
 
         view.dependencies.insert(ObjectKey::new(&self.owner, "INVENTORY_LEDGER"));
         view.dependencies.insert(ObjectKey::new(&self.owner, "PRODUCTS"));
 
         view.ddl = Some(format!(
-            "CREATE OR REPLACE FORCE VIEW \"{}\".\"V_INVENTORY_SUMMARY\" AS\nSELECT\n    k.LEDGER_ID,\n    k.DT_MOVIMENTO,\n    k.PRODUCT_CODE,\n    p.DESCRICAO AS DESCRICAO_PROD,\n    p.UNIDADE,\n    k.TIPO_MOV,\n    k.QTD,\n    k.VALOR_UNIT,\n    k.VALOR_TOTAL\nFROM \"{}\".\"INVENTORY_LEDGER\" k\nINNER JOIN \"{}\".\"PRODUCTS\" p ON k.PRODUCT_CODE = p.PRODUCT_CODE;",
+            "CREATE OR REPLACE FORCE VIEW \"{}\".\"V_INVENTORY_SUMMARY\" AS\nSELECT\n    k.LEDGER_ID,\n    k.MOVEMENT_DATE,\n    k.PRODUCT_CODE,\n    p.DESCRIPTION AS PRODUCT_DESCRIPTION,\n    p.UNIT_OF_MEASURE,\n    k.MOVEMENT_TYPE,\n    k.QUANTITY,\n    k.UNIT_COST,\n    k.TOTAL_AMOUNT\nFROM \"{}\".\"INVENTORY_LEDGER\" k\nINNER JOIN \"{}\".\"PRODUCTS\" p ON k.PRODUCT_CODE = p.PRODUCT_CODE;",
             self.owner, self.owner, self.owner
         ));
 
@@ -372,26 +372,26 @@ impl MockErpSchemaBuilder {
 
     /// Appends the `PKG_FINANCE` package with distinct spec and body DDLs.
     #[must_use]
-    pub fn with_pkg_financeiro(mut self) -> Self {
+    pub fn with_pkg_finance(mut self) -> Self {
         let key = ObjectKey::new(&self.owner, "PKG_FINANCE");
         let mut pkg = Package::new(key.clone());
-        pkg.comment = Some("Pacote de regras de negocio e valoracao de estoques e movimentacoes financeiras.".to_string());
+        pkg.comment = Some("Business rules package for inventory valuation and financial movements.".to_string());
         pkg.status_spec = Some("VALID".to_string());
         pkg.status_body = Some("VALID".to_string());
         pkg.subprograms = vec![
-            "CALCULA_VALOR_MEDIO".to_string(),
-            "ATUALIZA_SALDO_ESTOQUE".to_string(),
+            "CALC_AVG_COST".to_string(),
+            "UPDATE_STOCK_BALANCE".to_string(),
         ];
         pkg.dependencies.insert(ObjectKey::new(&self.owner, "INVENTORY_LEDGER"));
         pkg.dependencies.insert(ObjectKey::new(&self.owner, "PRODUCTS"));
 
         pkg.spec_ddl = Some(format!(
-            "CREATE OR REPLACE PACKAGE \"{}\".\"PKG_FINANCE\" AS\n    FUNCTION CALCULA_VALOR_MEDIO(p_product_code IN VARCHAR2) RETURN NUMBER;\n    PROCEDURE ATUALIZA_SALDO_ESTOQUE(p_product_code IN VARCHAR2, p_qtd IN NUMBER);\nEND PKG_FINANCE;",
+            "CREATE OR REPLACE PACKAGE \"{}\".\"PKG_FINANCE\" AS\n    FUNCTION CALC_AVG_COST(p_product_code IN VARCHAR2) RETURN NUMBER;\n    PROCEDURE UPDATE_STOCK_BALANCE(p_product_code IN VARCHAR2, p_qty IN NUMBER);\nEND PKG_FINANCE;",
             self.owner
         ));
 
         pkg.body_ddl = Some(format!(
-            "CREATE OR REPLACE PACKAGE BODY \"{}\".\"PKG_FINANCE\" AS\n    FUNCTION CALCULA_VALOR_MEDIO(p_product_code IN VARCHAR2) RETURN NUMBER IS\n        v_total NUMBER;\n        v_qtd   NUMBER;\n    BEGIN\n        SELECT NVL(SUM(VALOR_TOTAL), 0), NVL(SUM(QTD), 0)\n        INTO v_total, v_qtd\n        FROM \"{}\".\"INVENTORY_LEDGER\"\n        WHERE PRODUCT_CODE = p_product_code AND TIPO_MOV = 'E';\n        IF v_qtd = 0 THEN\n            RETURN 0;\n        END IF;\n        RETURN ROUND(v_total / v_qtd, 4);\n    END CALCULA_VALOR_MEDIO;\n\n    PROCEDURE ATUALIZA_SALDO_ESTOQUE(p_product_code IN VARCHAR2, p_qtd IN NUMBER) IS\n    BEGIN\n        UPDATE \"{}\".\"PRODUCTS\"\n        SET PRECO_CUSTO = CALCULA_VALOR_MEDIO(p_product_code)\n        WHERE PRODUCT_CODE = p_product_code;\n    END ATUALIZA_SALDO_ESTOQUE;\nEND PKG_FINANCE;",
+            "CREATE OR REPLACE PACKAGE BODY \"{}\".\"PKG_FINANCE\" AS\n    FUNCTION CALC_AVG_COST(p_product_code IN VARCHAR2) RETURN NUMBER IS\n        v_total NUMBER;\n        v_qty   NUMBER;\n    BEGIN\n        SELECT NVL(SUM(TOTAL_AMOUNT), 0), NVL(SUM(QUANTITY), 0)\n        INTO v_total, v_qty\n        FROM \"{}\".\"INVENTORY_LEDGER\"\n        WHERE PRODUCT_CODE = p_product_code AND MOVEMENT_TYPE = 'E';\n        IF v_qty = 0 THEN\n            RETURN 0;\n        END IF;\n        RETURN ROUND(v_total / v_qty, 4);\n    END CALC_AVG_COST;\n\n    PROCEDURE UPDATE_STOCK_BALANCE(p_product_code IN VARCHAR2, p_qty IN NUMBER) IS\n    BEGIN\n        UPDATE \"{}\".\"PRODUCTS\"\n        SET UNIT_COST = CALC_AVG_COST(p_product_code)\n        WHERE PRODUCT_CODE = p_product_code;\n    END UPDATE_STOCK_BALANCE;\nEND PKG_FINANCE;",
             self.owner, self.owner, self.owner
         ));
 
@@ -412,11 +412,11 @@ impl MockErpSchemaBuilder {
         );
         trg.timing = Some("BEFORE".to_string());
         trg.status = Some("ENABLED".to_string());
-        trg.comment = Some("Garante preenchimento de data de lancamento e calculo de valor total.".to_string());
+        trg.comment = Some("Ensures movement date population and total amount calculation.".to_string());
         trg.dependencies.insert(base_table);
 
         trg.ddl = Some(format!(
-            "CREATE OR REPLACE TRIGGER \"{}\".\"TRG_LEDGER_AUDIT\"\nBEFORE INSERT OR UPDATE ON \"{}\".\"INVENTORY_LEDGER\"\nFOR EACH ROW\nBEGIN\n    IF :NEW.DT_MOVIMENTO IS NULL THEN\n        :NEW.DT_MOVIMENTO := SYSDATE;\n    END IF;\n    :NEW.VALOR_TOTAL := ROUND(:NEW.QTD * :NEW.VALOR_UNIT, 2);\nEND TRG_LEDGER_AUDIT;",
+            "CREATE OR REPLACE TRIGGER \"{}\".\"TRG_LEDGER_AUDIT\"\nBEFORE INSERT OR UPDATE ON \"{}\".\"INVENTORY_LEDGER\"\nFOR EACH ROW\nBEGIN\n    IF :NEW.MOVEMENT_DATE IS NULL THEN\n        :NEW.MOVEMENT_DATE := SYSDATE;\n    END IF;\n    :NEW.TOTAL_AMOUNT := ROUND(:NEW.QUANTITY * :NEW.UNIT_COST, 2);\nEND TRG_LEDGER_AUDIT;",
             self.owner, self.owner
         ));
 
@@ -426,12 +426,12 @@ impl MockErpSchemaBuilder {
 
     /// Appends the `SYN_PRODUCTS` synonym referencing `PRODUCTS`.
     #[must_use]
-    pub fn with_syn_prods(mut self) -> Self {
+    pub fn with_syn_products(mut self) -> Self {
         let key = ObjectKey::new(&self.owner, "SYN_PRODUCTS");
         let target = ObjectKey::new(&self.owner, "PRODUCTS");
         let mut syn = Synonym::new(key.clone(), target);
         syn.target_type = Some("TABLE".to_string());
-        syn.comment = Some("Sinonimo de conveniencia para consulta a catalogo de produtos.".to_string());
+        syn.comment = Some("Convenience synonym for querying the product catalog.".to_string());
         syn.ddl = Some(format!(
             "CREATE OR REPLACE SYNONYM \"{}\".\"SYN_PRODUCTS\" FOR \"{}\".\"PRODUCTS\";",
             self.owner, self.owner
@@ -443,10 +443,10 @@ impl MockErpSchemaBuilder {
 
     /// Appends standalone routine `FN_CALC_ITEM_BALANCE`.
     #[must_use]
-    pub fn with_routine_fn_calc_saldo(mut self) -> Self {
+    pub fn with_routine_fn_calc_balance(mut self) -> Self {
         let key = ObjectKey::new(&self.owner, "FN_CALC_ITEM_BALANCE");
         let mut func = Routine::function(key.clone(), Some("NUMBER".to_string()));
-        func.comment = Some("Calcula o saldo fisico em estoque de um produto somando entradas e saidas.".to_string());
+        func.comment = Some("Calculates physical stock balance of a product by summing entries and exits.".to_string());
         func.parameters.push(RoutineParameter {
             name: "P_PRODUCT_CODE".to_string(),
             position: 1,
@@ -456,7 +456,7 @@ impl MockErpSchemaBuilder {
         });
         func.dependencies.insert(ObjectKey::new(&self.owner, "INVENTORY_LEDGER"));
         func.ddl = Some(format!(
-            "CREATE OR REPLACE FUNCTION \"{}\".\"FN_CALC_ITEM_BALANCE\"(P_PRODUCT_CODE IN VARCHAR2) RETURN NUMBER IS\n    v_saldo NUMBER;\nBEGIN\n    SELECT NVL(SUM(CASE WHEN TIPO_MOV = 'E' THEN QTD ELSE -QTD END), 0)\n    INTO v_saldo\n    FROM \"{}\".\"INVENTORY_LEDGER\"\n    WHERE PRODUCT_CODE = P_PRODUCT_CODE;\n    RETURN v_saldo;\nEND FN_CALC_ITEM_BALANCE;",
+            "CREATE OR REPLACE FUNCTION \"{}\".\"FN_CALC_ITEM_BALANCE\"(P_PRODUCT_CODE IN VARCHAR2) RETURN NUMBER IS\n    v_balance NUMBER;\nBEGIN\n    SELECT NVL(SUM(CASE WHEN MOVEMENT_TYPE = 'E' THEN QUANTITY ELSE -QUANTITY END), 0)\n    INTO v_balance\n    FROM \"{}\".\"INVENTORY_LEDGER\"\n    WHERE PRODUCT_CODE = P_PRODUCT_CODE;\n    RETURN v_balance;\nEND FN_CALC_ITEM_BALANCE;",
             self.owner, self.owner
         ));
 
@@ -466,12 +466,12 @@ impl MockErpSchemaBuilder {
 
     /// Appends standalone routine `SP_MONTHLY_CLOSE`.
     #[must_use]
-    pub fn with_routine_sp_fechamento(mut self) -> Self {
+    pub fn with_routine_sp_monthly_close(mut self) -> Self {
         let key = ObjectKey::new(&self.owner, "SP_MONTHLY_CLOSE");
         let mut proc = Routine::procedure(key.clone());
-        proc.comment = Some("Procedimento de fechamento contavel mensal e atualizacao de precos medios.".to_string());
+        proc.comment = Some("Monthly accounting close and average cost update procedure.".to_string());
         proc.parameters.push(RoutineParameter {
-            name: "P_MES_ANO".to_string(),
+            name: "P_PERIOD_YM".to_string(),
             position: 1,
             data_type: "VARCHAR2".to_string(),
             in_out: crate::model::ParameterMode::In,
@@ -480,7 +480,7 @@ impl MockErpSchemaBuilder {
         proc.dependencies.insert(ObjectKey::new(&self.owner, "INVENTORY_LEDGER"));
         proc.dependencies.insert(ObjectKey::new(&self.owner, "PKG_FINANCE"));
         proc.ddl = Some(format!(
-            "CREATE OR REPLACE PROCEDURE \"{}\".\"SP_MONTHLY_CLOSE\"(P_MES_ANO IN VARCHAR2) IS\nBEGIN\n    NULL;\nEND SP_MONTHLY_CLOSE;",
+            "CREATE OR REPLACE PROCEDURE \"{}\".\"SP_MONTHLY_CLOSE\"(P_PERIOD_YM IN VARCHAR2) IS\nBEGIN\n    NULL;\nEND SP_MONTHLY_CLOSE;",
             self.owner
         ));
 
@@ -492,7 +492,7 @@ impl MockErpSchemaBuilder {
     #[must_use]
     pub fn with_erp_indexes(mut self) -> Self {
         let ledger_table = ObjectKey::new(&self.owner, "INVENTORY_LEDGER");
-        let prods_table = ObjectKey::new(&self.owner, "PRODUCTS");
+        let products_table = ObjectKey::new(&self.owner, "PRODUCTS");
 
         // PK Index on INVENTORY_LEDGER
         let idx_pk_ledger_key = ObjectKey::new(&self.owner, "PK_INVENTORY_LEDGER");
@@ -504,36 +504,36 @@ impl MockErpSchemaBuilder {
         ));
         self.schema.indexes.insert(idx_pk_ledger_key, idx_pk_ledger);
 
-        // Composite Index on INVENTORY_LEDGER (PRODUCT_CODE, DT_MOVIMENTO)
+        // Composite Index on INVENTORY_LEDGER (PRODUCT_CODE, MOVEMENT_DATE)
         let idx_ledger_prod_dt_key = ObjectKey::new(&self.owner, "IDX_LEDGER_PROD_DT");
         let mut idx_ledger_prod_dt = Index::new(idx_ledger_prod_dt_key.clone(), ledger_table, "NORMAL", false);
         idx_ledger_prod_dt.columns.push(IndexColumn::new("PRODUCT_CODE", 1, "ASC"));
-        idx_ledger_prod_dt.columns.push(IndexColumn::new("DT_MOVIMENTO", 2, "DESC"));
+        idx_ledger_prod_dt.columns.push(IndexColumn::new("MOVEMENT_DATE", 2, "DESC"));
         idx_ledger_prod_dt.ddl = Some(format!(
-            "CREATE INDEX \"{}\".\"IDX_LEDGER_PROD_DT\" ON \"{}\".\"INVENTORY_LEDGER\" (\"PRODUCT_CODE\", \"DT_MOVIMENTO\" DESC) TABLESPACE \"APP_DATA\";",
+            "CREATE INDEX \"{}\".\"IDX_LEDGER_PROD_DT\" ON \"{}\".\"INVENTORY_LEDGER\" (\"PRODUCT_CODE\", \"MOVEMENT_DATE\" DESC) TABLESPACE \"APP_DATA\";",
             self.owner, self.owner
         ));
         self.schema.indexes.insert(idx_ledger_prod_dt_key, idx_ledger_prod_dt);
 
         // PK Index on PRODUCTS
-        let idx_pk_prods_key = ObjectKey::new(&self.owner, "PK_PRODUCTS");
-        let mut idx_pk_prods = Index::new(idx_pk_prods_key.clone(), prods_table.clone(), "NORMAL", true);
-        idx_pk_prods.columns.push(IndexColumn::new("PRODUCT_CODE", 1, "ASC"));
-        idx_pk_prods.ddl = Some(format!(
+        let idx_pk_products_key = ObjectKey::new(&self.owner, "PK_PRODUCTS");
+        let mut idx_pk_products = Index::new(idx_pk_products_key.clone(), products_table.clone(), "NORMAL", true);
+        idx_pk_products.columns.push(IndexColumn::new("PRODUCT_CODE", 1, "ASC"));
+        idx_pk_products.ddl = Some(format!(
             "CREATE UNIQUE INDEX \"{}\".\"PK_PRODUCTS\" ON \"{}\".\"PRODUCTS\" (\"PRODUCT_CODE\") TABLESPACE \"APP_DATA\";",
             self.owner, self.owner
         ));
-        self.schema.indexes.insert(idx_pk_prods_key, idx_pk_prods);
+        self.schema.indexes.insert(idx_pk_products_key, idx_pk_products);
 
-        // Normal Index on PRODUCTS (DESCRICAO)
-        let idx_prods_desc_key = ObjectKey::new(&self.owner, "IDX_PRODUCTS_DESC");
-        let mut idx_prods_desc = Index::new(idx_prods_desc_key.clone(), prods_table, "NORMAL", false);
-        idx_prods_desc.columns.push(IndexColumn::new("DESCRICAO", 1, "ASC"));
-        idx_prods_desc.ddl = Some(format!(
-            "CREATE INDEX \"{}\".\"IDX_PRODUCTS_DESC\" ON \"{}\".\"PRODUCTS\" (\"DESCRICAO\") TABLESPACE \"APP_DATA\";",
+        // Normal Index on PRODUCTS (DESCRIPTION)
+        let idx_products_desc_key = ObjectKey::new(&self.owner, "IDX_PRODUCTS_DESC");
+        let mut idx_products_desc = Index::new(idx_products_desc_key.clone(), products_table, "NORMAL", false);
+        idx_products_desc.columns.push(IndexColumn::new("DESCRIPTION", 1, "ASC"));
+        idx_products_desc.ddl = Some(format!(
+            "CREATE INDEX \"{}\".\"IDX_PRODUCTS_DESC\" ON \"{}\".\"PRODUCTS\" (\"DESCRIPTION\") TABLESPACE \"APP_DATA\";",
             self.owner, self.owner
         ));
-        self.schema.indexes.insert(idx_prods_desc_key, idx_prods_desc);
+        self.schema.indexes.insert(idx_products_desc_key, idx_products_desc);
 
         self
     }
@@ -541,14 +541,14 @@ impl MockErpSchemaBuilder {
     /// Convenience method adding all comprehensive enterprise ERP objects.
     #[must_use]
     pub fn with_all_standard_erp_objects(self) -> Self {
-        self.with_table_prods()
-            .with_table_ledger()
-            .with_view_nx_ledger()
-            .with_pkg_financeiro()
+        self.with_table_products()
+            .with_table_inventory_ledger()
+            .with_view_inventory_summary()
+            .with_pkg_finance()
             .with_trg_ledger_audit()
-            .with_syn_prods()
-            .with_routine_fn_calc_saldo()
-            .with_routine_sp_fechamento()
+            .with_syn_products()
+            .with_routine_fn_calc_balance()
+            .with_routine_sp_monthly_close()
             .with_erp_indexes()
     }
 
@@ -978,12 +978,12 @@ mod tests {
         assert!(count > 0, "Synthesizer must discover relationships");
 
         // INVENTORY_LEDGER -> PRODUCTS foreign key relationship must be present
-        let ledger_to_prods_fk = schema.relationships.iter().any(|r| {
+        let ledger_to_products_fk = schema.relationships.iter().any(|r| {
             r.source.name == "INVENTORY_LEDGER"
                 && r.target.name == "PRODUCTS"
                 && r.rel_type == PhysicalRelationType::ForeignKey
         });
-        assert!(ledger_to_prods_fk, "Foreign key INVENTORY_LEDGER -> PRODUCTS must be synthesized");
+        assert!(ledger_to_products_fk, "Foreign key INVENTORY_LEDGER -> PRODUCTS must be synthesized");
 
         // TRG_LEDGER_AUDIT -> INVENTORY_LEDGER trigger relationship must be present
         let trg_rel = schema.relationships.iter().any(|r| {

@@ -1,2 +1,8 @@
 /target
 manual_test/
+logs/
+schema/
+oradoc.toml
+*.local.toml
+.env
+.env.*

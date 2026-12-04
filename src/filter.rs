@@ -583,7 +583,7 @@ mod tests {
     #[test]
     fn test_wildcard_matching() {
         let filter = ObjectFilter::new(
-            vec!["SCOTT.E?P", "SCOTT.F_*_AUDIT"],
+            vec!["SCOTT.E?P", "SCOTT.APP_*_AUDIT"],
             Vec::<&str>::new(),
         )
         .expect("Valid filter");
@@ -592,9 +592,9 @@ mod tests {
         assert!(filter.matches("SCOTT", "EXP"));
         assert!(!filter.matches("SCOTT", "EMMP"));
 
-        assert!(filter.matches("SCOTT", "INVENTORY_LEDGER_AUDIT"));
-        assert!(filter.matches("SCOTT", "PRODUCTS_AUDIT"));
-        assert!(!filter.matches("SCOTT", "INVENTORY_LEDGER"));
+        assert!(filter.matches("SCOTT", "APP_LEDGER_AUDIT"));
+        assert!(filter.matches("SCOTT", "APP_PRODUCTS_AUDIT"));
+        assert!(!filter.matches("SCOTT", "APP_LEDGER"));
     }
 
     #[test]

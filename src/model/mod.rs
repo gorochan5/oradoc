@@ -313,7 +313,7 @@ mod tests {
     fn test_table_and_columns_and_constraints() {
         let table_key = ObjectKey::new("ERP", "INVENTORY_LEDGER");
         let mut table = Table::new(table_key.clone());
-        table.comment = Some("Ledger movements table".to_string());
+        table.comment = Some("Inventory ledger movements table".to_string());
         table.ddl = Some("CREATE TABLE ERP.INVENTORY_LEDGER ...".to_string());
 
         let col1 = Column::new("PRODUCT_CODE", "VARCHAR2(20)", false, 1)
@@ -434,14 +434,14 @@ mod tests {
     #[test]
     fn test_relationships_and_ordering() {
         let ledger = ObjectKey::new("ERP", "INVENTORY_LEDGER");
-        let prods = ObjectKey::new("ERP", "PRODUCTS");
+        let products = ObjectKey::new("ERP", "PRODUCTS");
         let idx_key = ObjectKey::new("ERP", "IDX_LEDGER_PROD");
         let trg_key = ObjectKey::new("ERP", "TRG_LEDGER_BI");
         let syn_key = ObjectKey::new("PUBLIC", "SYN_LEDGER");
 
         let r_fk = Relationship::foreign_key(
             ledger.clone(),
-            prods.clone(),
+            products.clone(),
             vec!["PRODUCT_CODE".to_string()],
             vec!["PRODUCT_CODE".to_string()],
             Some("FK_LEDGER_PRODUCT".to_string()),
@@ -459,7 +459,7 @@ mod tests {
         let r_trg = Relationship::trigger_to_table(trg_key, ledger.clone());
         assert_eq!(r_trg.rel_type, PhysicalRelationType::TriggerToTable);
 
-        let r_dep = Relationship::depends_on(ledger.clone(), prods.clone());
+        let r_dep = Relationship::depends_on(ledger.clone(), products.clone());
         assert_eq!(r_dep.rel_type, PhysicalRelationType::DependsOn);
 
         let r_syn = Relationship::points_to(syn_key, ledger.clone());

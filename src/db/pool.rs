@@ -25,7 +25,7 @@ pub static ORACLE_POOL: OnceLock<Pool> = OnceLock::new();
 static POOL_SEMAPHORE: OnceLock<Arc<Semaphore>> = OnceLock::new();
 
 /// Configuration options for creating an Oracle session pool.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PoolConfig {
     /// Oracle connection string / TNS descriptor / Easy Connect string.
     pub dbname: String,
@@ -39,6 +39,19 @@ pub struct PoolConfig {
     pub pool_max: usize,
     /// Number of sessions to increment by when expanding the pool (default: 1).
     pub pool_inc: usize,
+}
+
+impl std::fmt::Debug for PoolConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PoolConfig")
+            .field("dbname", &self.dbname)
+            .field("user", &self.user)
+            .field("password", &"[REDACTED]")
+            .field("pool_min", &self.pool_min)
+            .field("pool_max", &self.pool_max)
+            .field("pool_inc", &self.pool_inc)
+            .finish()
+    }
 }
 
 impl PoolConfig {
@@ -399,5 +412,13 @@ mod tests {
         if !is_initialized() {
             assert!(try_get().is_none());
         }
+    }
+
+    #[test]
+    fn test_pool_config_debug_redacts_password() {
+        let cfg = PoolConfig::new("localhost:1521/xe", "scott", "super_secret_pw");
+        let debug_str = format!("{cfg:?}");
+        assert!(!debug_str.contains("super_secret_pw"));
+        assert!(debug_str.contains("[REDACTED]"));
     }
 }

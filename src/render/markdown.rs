@@ -814,7 +814,7 @@ mod tests {
             indexes: vec![IndexSummaryDoc {
                 name: "IDX_LEDGER_DATE".to_string(),
                 index_type: "NORMAL".to_string(),
-                columns: vec!["DT_MOVTO".to_string()],
+                columns: vec!["MOVEMENT_DATE".to_string()],
                 status: Some("VALID".to_string()),
             }],
             triggers: vec![TriggerSummaryDoc {

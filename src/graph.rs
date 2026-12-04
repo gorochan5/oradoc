@@ -1887,7 +1887,7 @@ mod tests {
                     comment: None,
                 }],
                 constraints: vec![ConstraintMetadata {
-                    name: "PK_PRODS".to_string(),
+                    name: "PK_PRODUCTS".to_string(),
                     table_name: "PRODUCTS".to_string(),
                     table_owner: Some("ERP".to_string()),
                     constraint_type: Some(ConstraintType::PrimaryKey),
@@ -2420,7 +2420,7 @@ FK_LEDGER_PRODUCT
 
         let mut t1 = core_model::Table::new(ObjectKey::new("ERP", "PRODUCTS"));
         t1.add_constraint(core_model::Constraint::primary_key(
-            "PK_PRODS",
+            "PK_PRODUCTS",
             vec!["PRODUCT_CODE".to_string()],
         ));
         model.tables.insert(t1.key.clone(), t1);
@@ -2460,7 +2460,7 @@ FK_LEDGER_PRODUCT
         assert!(ledger_tab.triggers.contains(&ObjectKey::new("ERP", "TRG_AUDIT")));
         assert!(ledger_tab.dependencies.contains(&ObjectKey::new("ERP", "PRODUCTS")));
 
-        let prods_tab = model.tables.get(&ObjectKey::new("ERP", "PRODUCTS")).unwrap();
-        assert!(prods_tab.referenced_by.contains(&ObjectKey::new("ERP", "INVENTORY_LEDGER")));
+        let products_tab = model.tables.get(&ObjectKey::new("ERP", "PRODUCTS")).unwrap();
+        assert!(products_tab.referenced_by.contains(&ObjectKey::new("ERP", "INVENTORY_LEDGER")));
     }
 }
